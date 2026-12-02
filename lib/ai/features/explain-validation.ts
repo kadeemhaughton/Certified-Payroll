@@ -37,8 +37,9 @@ function apprenticeGap(computed?: PayrollComputed): { gap: number; journeyman: n
   let appr = 0;
   let jour = 0;
   for (const l of computed.lines) {
-    if (l.apprentice) appr += l.hours;
-    else jour += l.hours;
+    // Straight-time hours only, per 8 CCR 230.1.
+    if (l.apprentice) appr += l.st;
+    else jour += l.st;
   }
   return { gap: Math.max(0, jour / 5 - appr), journeyman: jour };
 }
@@ -69,6 +70,18 @@ function explainOne(f: ValidationFlag, computed?: PayrollComputed): ExplainEntry
     }
     case 'weekend_premium':
       return { ...base, suggested_fix: active ? FIX_WEEKEND : NO_ACTION };
+    case 'weekly_overtime':
+      return {
+        ...base,
+        suggested_fix:
+          'Open the determination for this craft and confirm its overtime schedule: hours over 40 in the week, and the seventh consecutive day, may be owed at the premium the determination sets (Labor Code 1815). The engine applies the daily rule; weekly and seventh-day premiums are confirmed here against the determination.',
+      };
+    case 'missing_rate':
+      return {
+        ...base,
+        suggested_fix:
+          'Set each flagged line to a classification that has an in-force wage determination for this county and week, then re-validate. Certification is blocked while any line computes to zero pay.',
+      };
     default:
       return { ...base, suggested_fix: active ? FIX_DEFAULT : NO_ACTION };
   }

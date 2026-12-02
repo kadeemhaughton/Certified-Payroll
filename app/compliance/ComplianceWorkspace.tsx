@@ -373,14 +373,18 @@ export function ComplianceWorkspace({
 
       <div className="panel">
         <h2>Calculators</h2>
-        <h3 style={{ margin: '8px 0 6px' }}>Fringe credit (AB 889 annualized)</h3>
+        <h3 style={{ margin: '8px 0 6px' }}>Fringe credit (Labor Code 1773.1, annualized)</h3>
+        <p className="help" style={{ marginBottom: 8 }}>
+          Annualized per Labor Code 1773.1 (as amended by AB 889): total employer contributions over total hours on
+          public and private work, per worker. Confirm the method with counsel.
+        </p>
         <div className="row">
           <div className="field">
             <label>Annual benefit cost ($)</label>
             <input value={fringe.cost} onChange={(e) => setFringe({ ...fringe, cost: e.target.value })} placeholder="12000" />
           </div>
           <div className="field">
-            <label>Annual hours</label>
+            <label>Total annual hours (public + private)</label>
             <input value={fringe.hours} onChange={(e) => setFringe({ ...fringe, hours: e.target.value })} placeholder="2000" />
           </div>
           <div className="field">
@@ -426,7 +430,8 @@ export function ComplianceWorkspace({
         {penaltyOut ? (
           <p className="help">
             Late-records exposure <b style={{ color: 'var(--crit)' }}>${penaltyOut.dollars.toLocaleString()}</b> ($100
-            per worker per calendar day). Underpayments add further back wages and interest.
+            per worker per calendar day, Labor Code 1776). Separate from the 1775 underpayment penalty and the 1771.4
+            e-filing penalty.
           </p>
         ) : null}
       </div>

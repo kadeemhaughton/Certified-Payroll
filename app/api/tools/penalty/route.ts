@@ -5,9 +5,10 @@ import { lateRecordPenaltyDollars } from '@/lib/compliance/audit-clock';
 
 export const runtime = 'nodejs';
 
-// Late certified-payroll-record penalty reference: $100 per worker per calendar
-// day late. A what-if tool using the same function the audit clock uses. The
-// worker count comes from the request here (a hypothetical); nothing is filed.
+// Late certified-payroll-record penalty reference (Labor Code 1776): $100 per
+// worker per calendar day for failure to produce records within 10 days. This is
+// distinct from the 1775 underpayment penalty and the 1771.4 e-filing penalty. A
+// what-if tool using the same function the audit clock uses; nothing is filed.
 export async function POST(req: Request) {
   const supabase = await createSupabaseServerClient();
   const gate = await requireUser(supabase);

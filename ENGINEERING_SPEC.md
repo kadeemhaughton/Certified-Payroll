@@ -111,10 +111,22 @@ They already pass against hand-worked answers. The California rules:
   `total_prevailing = base + fringe`.
 - **Overtime pay** multiplies the base only: `ot_pay = ot_hours * base * 1.5`,
   `dt_pay = dt_hours * base * 2`.
-- **Fringe credit (AB 889):** `credit = annual_benefit_cost / annual_hours`,
-  recalculated yearly; any shortfall against the required fringe is cash in lieu.
-- **Apprentice ratio:** at least one apprentice hour per five journeyman hours.
-- **Late-record penalty:** `$100 * workers * days_late` (reference figure).
+- **Fringe credit (Labor Code 1773.1, as amended by AB 889, Ch. 626, Stats. 2025,
+  eff. 2026-01-01):** `credit = total_annual_employer_contributions / total_hours`
+  where total hours span public and private work, per worker, recalculated at
+  least yearly; the contractor bears the burden of proof. Any shortfall against
+  the required fringe is cash in lieu. (Method per secondary DIR/industry
+  guidance; confirm against the enacted statute.)
+- **Apprentice ratio:** at least one apprentice straight-time hour per five
+  journeyman straight-time hours, per craft (Labor Code 1777.5, 8 CCR 230.1).
+- **Overtime scope:** the engine applies the Labor Code 1815 daily rule (1.5x
+  over 8h, 2x over 12h, on the basic rate excluding fringe). Hours over 40 in the
+  week, the seventh-consecutive-day premium, and any Saturday/Sunday/holiday
+  premium are governed by the applicable determination's overtime schedule and
+  are flagged for human confirmation, not computed.
+- **Late-record penalty:** `$100 * workers * days_late` per worker per calendar
+  day, the Labor Code 1776 reference figure for failure to produce records within
+  10 days (distinct from the 1775 underpayment and 1771.4 e-filing penalties).
 
 Golden tests (must stay green): a carpenter at base 45 / fringe 30 working
 8,8,10,8,8 grosses 3195.00; a 14-hour day at 45/30 includes 2 h of double time;

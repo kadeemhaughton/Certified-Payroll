@@ -103,8 +103,12 @@ export interface FringeCreditResult {
   shortfallCents: number;
 }
 
-// AB 889 annualized fringe credit: credit = annual_benefit_cost / annual_hours.
-// Any shortfall against the required fringe is cash in lieu.
+// Annualized fringe credit (Labor Code 1773.1, as amended by AB 889, Chapter 626,
+// Statutes of 2025, effective 2026-01-01): credit = total annual employer fringe
+// contributions divided by total hours worked on public AND private work, per
+// worker, recalculated at least annually; the contractor bears the burden of
+// proof. Any shortfall against the required fringe is cash in lieu. (Method per
+// secondary DIR/industry guidance; confirm against the enacted statute.)
 export function fringeCredit(annualCost: number, annualHours: number, required: number): FringeCreditResult {
   const credit = annualHours > 0 ? new Decimal(annualCost).div(annualHours) : new Decimal(0);
   const shortfall = Decimal.max(new Decimal(required).minus(credit), 0);
@@ -253,8 +257,9 @@ export function validatePayroll(inputs: PayrollLineInput[]): ValidationFlag[] {
   let otDays = 0;
   let dtDays = 0;
   let weekendHours = 0;
-  let apprenticeHours = 0;
-  let journeymanHours = 0;
+  let apprenticeStraight = 0;
+  let journeymanStraight = 0;
+  const weeklyOtWorkers: string[] = [];
 
   for (let i = 0; i < inputs.length; i++) {
     const e = inputs[i];
@@ -264,11 +269,16 @@ export function validatePayroll(inputs: PayrollLineInput[]): ValidationFlag[] {
       if (h > 8) otDays++;
       if (h > 12) dtDays++;
     }
-    if (l.apprentice) apprenticeHours += l.hours;
-    else journeymanHours += l.hours;
+    // Apprentice ratio counts STRAIGHT-TIME hours only, not overtime (8 CCR 230.1).
+    if (l.apprentice) apprenticeStraight += l.st;
+    else journeymanStraight += l.st;
+    // Straight-time hours beyond 40 in the week are not captured by the daily
+    // overtime rule; they may require weekly overtime under Labor Code 1815, which
+    // the governing determination's overtime schedule confirms.
+    if (l.st > 40) weeklyOtWorkers.push(l.workerName);
   }
 
-  const minApp = apprenticeMinimum(journeymanHours);
+  const minApp = apprenticeMinimum(journeymanStraight);
 
   flags.push({
     code: 'daily_overtime',
@@ -302,10 +312,10 @@ export function validatePayroll(inputs: PayrollLineInput[]): ValidationFlag[] {
 
   flags.push({
     code: 'apprentice_ratio',
-    level: apprenticeHours >= minApp ? 'ok' : 'warn',
-    message: `Apprentice ratio: ${formatHours(apprenticeHours)} apprentice h against ${formatHours(
-      journeymanHours,
-    )} journeyman (minimum ${formatHours(minApp)}).`,
+    level: apprenticeStraight >= minApp ? 'ok' : 'warn',
+    message: `Apprentice ratio: ${formatHours(apprenticeStraight)} apprentice straight-time h against ${formatHours(
+      journeymanStraight,
+    )} journeyman (minimum ${formatHours(minApp)}, one per five). Confirmed per craft.`,
   });
 
   if (weekendHours > 0) {
@@ -314,6 +324,17 @@ export function validatePayroll(inputs: PayrollLineInput[]): ValidationFlag[] {
       level: 'warn',
       message:
         'Weekend hours entered: confirm the Saturday or Sunday premium in this determination before certifying.',
+    });
+  }
+
+  if (weeklyOtWorkers.length > 0) {
+    const names = [...new Set(weeklyOtWorkers)];
+    flags.push({
+      code: 'weekly_overtime',
+      level: 'warn',
+      message: `Straight-time hours beyond 40 in the week for ${names.length} worker${
+        names.length === 1 ? '' : 's'
+      } (${names.join(', ')}); confirm weekly overtime and any seventh-consecutive-day premium against this determination's overtime schedule (Labor Code 1815).`,
     });
   }
 

@@ -122,7 +122,7 @@ export function assembleAuditResponse(input: DraftInput): DraftResult {
   if (anyPresent) {
     documentSet.push({
       kind: 'fringe_backup',
-      label: 'Fringe benefit backup (AB 889 annualized credit)',
+      label: 'Fringe benefit backup (annualized credit, Labor Code 1773.1)',
       generated: true,
       source: 'engine',
     });

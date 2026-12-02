@@ -5,9 +5,11 @@ import { fringeCredit } from '@/lib/engine';
 
 export const runtime = 'nodejs';
 
-// AB 889 annualized fringe credit calculator. A what-if tool; it computes through
-// the same engine function the money layer uses, so the figure is consistent with
-// how fringe is credited everywhere else. Inputs are dollars; outputs are cents.
+// Annualized fringe credit calculator (Labor Code 1773.1, as amended by AB 889,
+// Ch. 626, Stats. 2025). A what-if tool; it computes through the same engine
+// function the money layer uses, so the figure is consistent with how fringe is
+// credited everywhere else. annualHours is TOTAL hours on public and private work
+// for the worker. Inputs are dollars; outputs are cents.
 export async function POST(req: Request) {
   const supabase = await createSupabaseServerClient();
   const gate = await requireUser(supabase);

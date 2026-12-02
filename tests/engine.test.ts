@@ -35,6 +35,34 @@ describe('validatePayroll missing_rate guard', () => {
   });
 });
 
+describe('validatePayroll overtime scope and apprentice-ratio basis', () => {
+  it('flags weekly overtime when straight-time hours exceed 40 (six 8-hour days)', () => {
+    const flags = validatePayroll([
+      { workerName: 'W', classification: 'Laborer', base: 38, fringe: 24.5, days: [8, 8, 8, 8, 8, 8, 0], apprentice: false },
+    ]);
+    const f = flags.find((x) => x.code === 'weekly_overtime');
+    expect(f).toBeDefined();
+    expect(f?.level).toBe('warn');
+  });
+
+  it('does not flag weekly overtime when the daily rule already covered the over-40 hours (five 9-hour days)', () => {
+    const flags = validatePayroll([
+      { workerName: 'W', classification: 'Laborer', base: 38, fringe: 24.5, days: [9, 9, 9, 9, 9, 0, 0], apprentice: false },
+    ]);
+    expect(flags.some((x) => x.code === 'weekly_overtime')).toBe(false);
+  });
+
+  it('bases the apprentice ratio on straight-time hours, so overtime does not inflate the journeyman base', () => {
+    // Journeyman: five 12-hour days = 40 straight + 20 overtime. Apprentice: 8 straight.
+    // Straight-time minimum = 40/5 = 8, met by 8 apprentice straight-time hours.
+    const flags = validatePayroll([
+      { workerName: 'J', classification: 'Carpenter', base: 45, fringe: 30, days: [12, 12, 12, 12, 12, 0, 0], apprentice: false },
+      { workerName: 'A', classification: 'Apprentice Carpenter', base: 31.5, fringe: 30, days: [8, 0, 0, 0, 0, 0, 0], apprentice: true },
+    ]);
+    expect(flags.find((x) => x.code === 'apprentice_ratio')?.level).toBe('ok');
+  });
+});
+
 describe('computeDay (California daily split)', () => {
   it('8 straight, 9 to 12 overtime, beyond 12 double time', () => {
     expect(computeDay(8)).toEqual({ st: 8, ot: 0, dt: 0 });
