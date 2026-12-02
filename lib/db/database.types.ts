@@ -207,6 +207,7 @@ export type Database = {
           parsed_by: string | null
           predetermined_increases_json: Json | null
           source_url: string | null
+          supersedes_id: string | null
           version: number
         }
         ComputedFields: never
@@ -226,6 +227,7 @@ export type Database = {
           parsed_by?: string | null
           predetermined_increases_json?: Json | null
           source_url?: string | null
+          supersedes_id?: string | null
           version?: number
         }
         Update: {
@@ -244,9 +246,18 @@ export type Database = {
           parsed_by?: string | null
           predetermined_increases_json?: Json | null
           source_url?: string | null
+          supersedes_id?: string | null
           version?: number
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "determinations_supersedes_id_fkey"
+            columns: ["supersedes_id"]
+            isOneToOne: false
+            referencedRelation: "determinations"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       firm_clients: {
         Row: {
@@ -341,7 +352,11 @@ export type Database = {
           id: string
           payroll_number: number
           project_id: string
+          review_note: string | null
+          review_state: Database["public"]["Enums"]["payroll_review_state"]
           status: Database["public"]["Enums"]["payroll_status"]
+          submitted_at: string | null
+          submitted_by: string | null
           week_ending: string
         }
         ComputedFields: never
@@ -353,7 +368,11 @@ export type Database = {
           id?: string
           payroll_number: number
           project_id: string
+          review_note?: string | null
+          review_state?: Database["public"]["Enums"]["payroll_review_state"]
           status?: Database["public"]["Enums"]["payroll_status"]
+          submitted_at?: string | null
+          submitted_by?: string | null
           week_ending: string
         }
         Update: {
@@ -364,7 +383,11 @@ export type Database = {
           id?: string
           payroll_number?: number
           project_id?: string
+          review_note?: string | null
+          review_state?: Database["public"]["Enums"]["payroll_review_state"]
           status?: Database["public"]["Enums"]["payroll_status"]
+          submitted_at?: string | null
+          submitted_by?: string | null
           week_ending?: string
         }
         Relationships: [
@@ -422,29 +445,96 @@ export type Database = {
           },
         ]
       }
+      qbo_account_mappings: {
+        Row: {
+          class_ref: string
+          created_at: string
+          firm_client_id: string
+          fringe_payable_account_ref: string
+          id: string
+          job_fringe_account_ref: string
+          job_wages_account_ref: string
+          project_id: string | null
+          sub_customer_ref: string
+          updated_at: string
+          wages_payable_account_ref: string
+        }
+        ComputedFields: never
+        Insert: {
+          class_ref: string
+          created_at?: string
+          firm_client_id: string
+          fringe_payable_account_ref: string
+          id?: string
+          job_fringe_account_ref: string
+          job_wages_account_ref: string
+          project_id?: string | null
+          sub_customer_ref: string
+          updated_at?: string
+          wages_payable_account_ref: string
+        }
+        Update: {
+          class_ref?: string
+          created_at?: string
+          firm_client_id?: string
+          fringe_payable_account_ref?: string
+          id?: string
+          job_fringe_account_ref?: string
+          job_wages_account_ref?: string
+          project_id?: string | null
+          sub_customer_ref?: string
+          updated_at?: string
+          wages_payable_account_ref?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "qbo_account_mappings_firm_client_id_fkey"
+            columns: ["firm_client_id"]
+            isOneToOne: false
+            referencedRelation: "firm_clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "qbo_account_mappings_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       qbo_connections: {
         Row: {
           access_token_enc: string | null
+          env: string
           expires_at: string | null
           firm_client_id: string
+          needs_reauth: boolean
           realm_id: string | null
+          refresh_expires_at: string | null
           refresh_token_enc: string | null
           updated_at: string
         }
         ComputedFields: never
         Insert: {
           access_token_enc?: string | null
+          env?: string
           expires_at?: string | null
           firm_client_id: string
+          needs_reauth?: boolean
           realm_id?: string | null
+          refresh_expires_at?: string | null
           refresh_token_enc?: string | null
           updated_at?: string
         }
         Update: {
           access_token_enc?: string | null
+          env?: string
           expires_at?: string | null
           firm_client_id?: string
+          needs_reauth?: boolean
           realm_id?: string | null
+          refresh_expires_at?: string | null
           refresh_token_enc?: string | null
           updated_at?: string
         }
@@ -454,6 +544,226 @@ export type Database = {
             columns: ["firm_client_id"]
             isOneToOne: true
             referencedRelation: "firm_clients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      qbo_journal_posts: {
+        Row: {
+          created_at: string
+          doc_number: string
+          firm_client_id: string
+          id: string
+          last_error: string | null
+          payroll_id: string
+          posted_at: string | null
+          posted_gross_cents: number | null
+          qbo_entry_id: string | null
+          qbo_sync_token: string | null
+          realm_id: string
+          request_id: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          doc_number: string
+          firm_client_id: string
+          id?: string
+          last_error?: string | null
+          payroll_id: string
+          posted_at?: string | null
+          posted_gross_cents?: number | null
+          qbo_entry_id?: string | null
+          qbo_sync_token?: string | null
+          realm_id: string
+          request_id: string
+          status?: string
+        }
+        Update: {
+          created_at?: string
+          doc_number?: string
+          firm_client_id?: string
+          id?: string
+          last_error?: string | null
+          payroll_id?: string
+          posted_at?: string | null
+          posted_gross_cents?: number | null
+          qbo_entry_id?: string | null
+          qbo_sync_token?: string | null
+          realm_id?: string
+          request_id?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "qbo_journal_posts_firm_client_id_fkey"
+            columns: ["firm_client_id"]
+            isOneToOne: false
+            referencedRelation: "firm_clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "qbo_journal_posts_payroll_id_fkey"
+            columns: ["payroll_id"]
+            isOneToOne: true
+            referencedRelation: "payrolls"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      regulatory_fetches: {
+        Row: {
+          bytes: number | null
+          content_hash: string
+          fetched_at: string
+          format: string | null
+          http_status: number | null
+          id: string
+          parse_shape_ok: boolean
+          provider: string
+          raw_text: string | null
+          scope: Json | null
+          source_url: string | null
+          storage_path: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          bytes?: number | null
+          content_hash: string
+          fetched_at?: string
+          format?: string | null
+          http_status?: number | null
+          id?: string
+          parse_shape_ok?: boolean
+          provider: string
+          raw_text?: string | null
+          scope?: Json | null
+          source_url?: string | null
+          storage_path?: string | null
+        }
+        Update: {
+          bytes?: number | null
+          content_hash?: string
+          fetched_at?: string
+          format?: string | null
+          http_status?: number | null
+          id?: string
+          parse_shape_ok?: boolean
+          provider?: string
+          raw_text?: string | null
+          scope?: Json | null
+          source_url?: string | null
+          storage_path?: string | null
+        }
+        Relationships: []
+      }
+      regulatory_watch_flags: {
+        Row: {
+          classification: string | null
+          content_hash: string
+          county: string | null
+          craft: string | null
+          created_at: string
+          cycle_id: string | null
+          det_code: string | null
+          diff_json: Json | null
+          fetch_id: string | null
+          id: string
+          in_force_determination_id: string | null
+          proposed_base_rate_cents: number | null
+          proposed_effective_on: string | null
+          proposed_expires_on: string | null
+          proposed_fringe_rate_cents: number | null
+          proposed_ot_rule_json: Json | null
+          proposed_predetermined_increases_json: Json | null
+          provider: string | null
+          reject_reason: string | null
+          resulting_determination_id: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          source_url: string | null
+          status: Database["public"]["Enums"]["regwatch_status"]
+          wd_number: string | null
+          wd_revision: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          classification?: string | null
+          content_hash: string
+          county?: string | null
+          craft?: string | null
+          created_at?: string
+          cycle_id?: string | null
+          det_code?: string | null
+          diff_json?: Json | null
+          fetch_id?: string | null
+          id?: string
+          in_force_determination_id?: string | null
+          proposed_base_rate_cents?: number | null
+          proposed_effective_on?: string | null
+          proposed_expires_on?: string | null
+          proposed_fringe_rate_cents?: number | null
+          proposed_ot_rule_json?: Json | null
+          proposed_predetermined_increases_json?: Json | null
+          provider?: string | null
+          reject_reason?: string | null
+          resulting_determination_id?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          source_url?: string | null
+          status?: Database["public"]["Enums"]["regwatch_status"]
+          wd_number?: string | null
+          wd_revision?: string | null
+        }
+        Update: {
+          classification?: string | null
+          content_hash?: string
+          county?: string | null
+          craft?: string | null
+          created_at?: string
+          cycle_id?: string | null
+          det_code?: string | null
+          diff_json?: Json | null
+          fetch_id?: string | null
+          id?: string
+          in_force_determination_id?: string | null
+          proposed_base_rate_cents?: number | null
+          proposed_effective_on?: string | null
+          proposed_expires_on?: string | null
+          proposed_fringe_rate_cents?: number | null
+          proposed_ot_rule_json?: Json | null
+          proposed_predetermined_increases_json?: Json | null
+          provider?: string | null
+          reject_reason?: string | null
+          resulting_determination_id?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          source_url?: string | null
+          status?: Database["public"]["Enums"]["regwatch_status"]
+          wd_number?: string | null
+          wd_revision?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "regulatory_watch_flags_fetch_id_fkey"
+            columns: ["fetch_id"]
+            isOneToOne: false
+            referencedRelation: "regulatory_fetches"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "regulatory_watch_flags_in_force_determination_id_fkey"
+            columns: ["in_force_determination_id"]
+            isOneToOne: false
+            referencedRelation: "determinations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "regulatory_watch_flags_resulting_determination_id_fkey"
+            columns: ["resulting_determination_id"]
+            isOneToOne: false
+            referencedRelation: "determinations"
             referencedColumns: ["id"]
           },
         ]
@@ -588,25 +898,41 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: Database["public"]["Enums"]["user_role"]
       }
+      approve_regulatory_flag: {
+        Args: { p_flag_id: string }
+        Returns: Database["public"]["Tables"]["determinations"]["Row"]
+      }
+      attach_audit_response: {
+        Args: { p_ai_run_id: string; p_id: string; p_response_path: string }
+        Returns: Database["public"]["Tables"]["audit_requests"]["Row"]
+      }
       certify_payroll: {
         Args: { p_computed: Json; p_payroll_id: string }
-        Returns: {
-          certified_at: string | null
-          certified_by: string | null
-          computed_json: Json | null
-          created_at: string
-          id: string
-          payroll_number: number
-          project_id: string
-          status: Database["public"]["Enums"]["payroll_status"]
-          week_ending: string
+        Returns: Database["public"]["Tables"]["payrolls"]["Row"]
+      }
+      close_audit_request: {
+        Args: { p_id: string }
+        Returns: Database["public"]["Tables"]["audit_requests"]["Row"]
+      }
+      create_audit_request: {
+        Args: {
+          p_firm_client_id: string
+          p_from_party: string
+          p_project_id: string
+          p_received_on: string
+          p_request_text: string
         }
-        SetofOptions: {
-          from: "*"
-          to: "payrolls"
-          isOneToOne: true
-          isSetofReturn: false
+        Returns: Database["public"]["Tables"]["audit_requests"]["Row"]
+      }
+      log_admin_event: {
+        Args: {
+          p_action: string
+          p_after: Json
+          p_entity: string
+          p_entity_id: string
+          p_firm_client_id: string
         }
+        Returns: undefined
       }
       log_compliance_event: {
         Args: {
@@ -618,12 +944,26 @@ export type Database = {
         }
         Returns: undefined
       }
+      reject_regulatory_flag: {
+        Args: { p_flag_id: string; p_reason: string }
+        Returns: Database["public"]["Tables"]["regulatory_watch_flags"]["Row"]
+      }
+      request_changes: {
+        Args: { p_note: string; p_payroll_id: string }
+        Returns: Database["public"]["Tables"]["payrolls"]["Row"]
+      }
+      submit_for_review: {
+        Args: { p_payroll_id: string }
+        Returns: Database["public"]["Tables"]["payrolls"]["Row"]
+      }
     }
     Enums: {
       audit_status: "open" | "closed"
       export_format: "lcptracker_csv" | "dir_ecpr_xml" | "wh347"
+      payroll_review_state: "preparing" | "submitted" | "changes_requested"
       payroll_status: "draft" | "certified" | "lcp_review" | "filed"
       project_status: "active" | "flag" | "closeout" | "archived"
+      regwatch_status: "pending" | "approved" | "rejected" | "superseded"
       user_role: "offshore_preparer" | "onshore_approver" | "admin"
     }
     CompositeTypes: {
@@ -732,13 +1072,32 @@ export type Enums<
     ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
     : never
 
+export type CompositeTypes<
+  PublicCompositeTypeNameOrOptions extends
+    | keyof DefaultSchema["CompositeTypes"]
+    | { schema: keyof DatabaseWithoutInternals },
+  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
+    : never) = never,
+> = PublicCompositeTypeNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
+  : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
+    ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
+    : never
+
 export const Constants = {
   public: {
     Enums: {
       audit_status: ["open", "closed"],
       export_format: ["lcptracker_csv", "dir_ecpr_xml", "wh347"],
+      payroll_review_state: ["preparing", "submitted", "changes_requested"],
       payroll_status: ["draft", "certified", "lcp_review", "filed"],
       project_status: ["active", "flag", "closeout", "archived"],
+      regwatch_status: ["pending", "approved", "rejected", "superseded"],
       user_role: ["offshore_preparer", "onshore_approver", "admin"],
     },
   },
