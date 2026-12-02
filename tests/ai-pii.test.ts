@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { maskSsn, maskPii, containsFullSsn } from '@/lib/ai/pii';
+import { maskSsn, maskPii, maskSsnDeep, containsFullSsn } from '@/lib/ai/pii';
 
 describe('maskSsn', () => {
   it('reduces a full SSN to the last four, with or without separators', () => {
@@ -9,6 +9,26 @@ describe('maskSsn', () => {
   });
   it('leaves non-SSN numbers alone', () => {
     expect(maskSsn('rate 52.00, phone 5551234')).toBe('rate 52.00, phone 5551234');
+  });
+
+  it('masks dot- and mixed-separated SSNs', () => {
+    expect(maskSsn('ssn 123.45.6789 on file')).toBe('ssn XXX-XX-6789 on file');
+    expect(maskSsn('123.45-6789')).toBe('XXX-XX-6789');
+    expect(containsFullSsn('123.45.6789')).toBe(true);
+  });
+});
+
+describe('maskSsnDeep', () => {
+  it('masks SSNs at any depth and leaves structure and non-strings intact', () => {
+    const out = maskSsnDeep({ a: 'x 123-45-6789', b: ['987.65.4321'], c: 5, d: { e: '111 22 3333' } }) as {
+      a: string;
+      b: string[];
+      c: number;
+      d: { e: string };
+    };
+    expect(containsFullSsn(out)).toBe(false);
+    expect(out.c).toBe(5);
+    expect(out.a).toContain('XXX-XX-6789');
   });
 });
 

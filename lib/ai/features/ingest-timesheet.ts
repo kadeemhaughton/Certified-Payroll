@@ -140,8 +140,17 @@ function parseHours(cell: string): { hours: number; issue?: string } {
   if (t === '') return { hours: 0 };
   const negative = /^-/.test(t);
   const cleaned = t.replace(/[^0-9.]/g, '');
-  if (cleaned === '' || cleaned === '.') return { hours: 0, issue: `non-numeric hours "${t}"` };
-  const n = new Decimal(cleaned).toNumber();
+  // Reject empty, a bare dot, or a multi-dot token (e.g. "1.2.3") before
+  // constructing a Decimal, which would otherwise throw and 500 the ingest.
+  if (cleaned === '' || cleaned === '.' || (cleaned.match(/\./g) ?? []).length > 1) {
+    return { hours: 0, issue: `non-numeric hours "${t}"` };
+  }
+  let n: number;
+  try {
+    n = new Decimal(cleaned).toNumber();
+  } catch {
+    return { hours: 0, issue: `non-numeric hours "${t}"` };
+  }
   if (negative) return { hours: 0, issue: 'negative hours clamped to 0' };
   if (n > 24) return { hours: 24, issue: `hours ${formatHours(n)} clamped to 24` };
   return { hours: n };

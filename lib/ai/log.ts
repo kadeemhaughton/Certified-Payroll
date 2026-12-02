@@ -8,7 +8,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/lib/db/database.types';
 import type { AiProvider, FeatureName } from './types';
-import { maskSsn } from './pii';
+import { maskSsnDeep } from './pii';
 
 type DbClient = SupabaseClient<Database>;
 type AiRunInsert = Database['public']['Tables']['ai_runs']['Insert'];
@@ -31,17 +31,19 @@ export interface FeatureRunLog {
 // insert was refused (e.g. RLS). Logging is best-effort: a feature still returns
 // its draft to the user even if the audit row could not be written.
 export async function logFeatureRun(supabase: DbClient, log: FeatureRunLog): Promise<string | null> {
-  const outputJson = {
+  // Deep-mask the WHOLE stored object: the feature result (which can carry raw
+  // timesheet names or a model rationale) and the raw model text. This is the
+  // single chokepoint that keeps a full SSN out of ai_runs no matter which
+  // feature or path produced the output, deterministic paths included.
+  const outputJson = maskSsnDeep({
     result: log.output,
     meta: {
       usedModel: log.usedModel,
       valid: log.valid ?? null,
       validationError: log.validationError ?? null,
-      // raw is only present on the model path; the input was already PII-masked
-      // before the call, and we mask again here as defense in depth.
-      raw: log.raw ? maskSsn(log.raw) : null,
+      raw: log.raw ?? null,
     },
-  };
+  });
   const row: AiRunInsert = {
     feature: log.feature,
     provider: log.provider,

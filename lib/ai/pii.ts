@@ -27,22 +27,25 @@ export const TASK_ALLOWLIST: Record<AiTask, string[]> = {
   draft: ['project', 'awardingBody', 'weeks', 'enclosures', 'receivedOn', 'dueOn'],
 };
 
-// Matches a US SSN with or without separators, e.g. 123-45-6789 or 123456789,
-// as a standalone token.
-const SSN_RE = /\b(\d{3})[-\s]?(\d{2})[-\s]?(\d{4})\b/g;
+// Matches a US SSN with or without separators, e.g. 123-45-6789, 123.45.6789,
+// 123 45 6789, or 123456789, as a standalone token.
+const SSN_RE = /\b(\d{3})[-.\s]?(\d{2})[-.\s]?(\d{4})\b/g;
 
 // Replace any SSN-shaped run with a masked form that keeps only the last four.
 export function maskSsn(value: string): string {
   return value.replace(SSN_RE, (_m, _a, _b, last4) => `XXX-XX-${last4}`);
 }
 
-function redactDeep(value: unknown): unknown {
+// Apply SSN masking to every string at any depth, leaving structure intact.
+// Exported so the ai_runs logging boundary can mask what it stores, not only
+// what is sent to a model.
+export function maskSsnDeep(value: unknown): unknown {
   if (typeof value === 'string') return maskSsn(value);
-  if (Array.isArray(value)) return value.map(redactDeep);
+  if (Array.isArray(value)) return value.map(maskSsnDeep);
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = redactDeep(v);
+      out[k] = maskSsnDeep(v);
     }
     return out;
   }
@@ -57,14 +60,14 @@ export function maskPii(input: unknown, task: AiTask): unknown {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     // Non-object input (e.g. a bare string) cannot be allowlisted by key; still
     // mask SSNs in it.
-    return redactDeep(input);
+    return maskSsnDeep(input);
   }
   const src = input as Record<string, unknown>;
   const kept: Record<string, unknown> = {};
   for (const key of allow) {
     if (key in src) kept[key] = src[key];
   }
-  return redactDeep(kept);
+  return maskSsnDeep(kept);
 }
 
 // True if any SSN-shaped string appears anywhere in the value. Used by tests to

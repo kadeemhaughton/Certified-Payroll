@@ -167,6 +167,13 @@ describe('ingestTimesheet', () => {
     expect(out.rows[0]._issues?.some((i) => i.includes('24'))).toBe(true);
   });
 
+  it('does not throw on a malformed numeric cell; zeroes and flags it', () => {
+    const csv = 'Name,Classification,Mon,Tue,Wed,Thu,Fri,Sat,Sun\nA,Laborer,1.2.3,8,8,8,8,0,0\n';
+    const out = ingestTimesheet({ text: csv });
+    expect(out.rows[0].hours_by_day[0]).toBe(0);
+    expect(out.rows[0]._issues?.some((i) => i.includes('non-numeric'))).toBe(true);
+  });
+
   it('marks a missing classification null and flagged, never guessed', () => {
     const csv = 'Name,Classification,Mon,Tue,Wed,Thu,Fri,Sat,Sun\nA,,8,8,8,8,8,0,0\n';
     const out = ingestTimesheet({ text: csv });
@@ -290,6 +297,32 @@ describe('assembleAuditResponse', () => {
     );
     expect(r.coverText).toContain('certified under Labor Code 1776');
     expect(r.documentSet[0].kind).toBe('cover');
+  });
+
+  it('encloses every certified payroll for a week, not just one (no collapse by week)', () => {
+    const r = assembleAuditResponse({
+      request,
+      requestedWeeks: ['2026-11-07'],
+      payrolls: [
+        { payrollId: 'p1', payrollNumber: 1, weekEnding: '2026-11-07', status: 'certified', cprPaths: ['cpr/p1.csv'] },
+        { payrollId: 'p9', payrollNumber: 9, weekEnding: '2026-11-07', status: 'filed', cprPaths: ['cpr/p9.csv'] },
+      ],
+      asOf: '2026-11-25',
+    });
+    const cprs = r.documentSet.filter((d) => d.kind === 'cpr');
+    expect(cprs).toHaveLength(2);
+    expect(r.meta.missing).not.toContain('2026-11-07');
+  });
+
+  it('encloses an lcp_review payroll (certified, in the filing pipeline), never missing', () => {
+    const r = assembleAuditResponse({
+      request,
+      requestedWeeks: ['2026-11-07'],
+      payrolls: [{ payrollId: 'p1', payrollNumber: 1, weekEnding: '2026-11-07', status: 'lcp_review', cprPaths: ['cpr/p1.csv'] }],
+      asOf: '2026-11-25',
+    });
+    expect(r.meta.missing).not.toContain('2026-11-07');
+    expect(r.documentSet.some((d) => d.kind === 'cpr')).toBe(true);
   });
 
   it('reports a closed request clock as closed', () => {

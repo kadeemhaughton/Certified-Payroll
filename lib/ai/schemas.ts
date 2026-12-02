@@ -35,7 +35,11 @@ export const visionExtractSchema: JSONSchema = {
 // determination pointer. Never a base/fringe dollar figure.
 export const classifySchema: JSONSchema = {
   type: 'object',
-  required: ['classification', 'determination_id', 'confidence', 'rationale'],
+  // determination_id is intentionally NOT required: the model prompt never asks
+  // for it and the route always recomputes it deterministically from the
+  // determinations table, so a prompt-compliant model that omits it still
+  // validates on providers that do not force required keys.
+  required: ['classification', 'confidence', 'rationale'],
   properties: {
     classification: { type: 'string', nullable: true },
     determination_id: { type: 'string', nullable: true },

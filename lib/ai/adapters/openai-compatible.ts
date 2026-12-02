@@ -26,9 +26,16 @@ export async function openAiCompatibleComplete(opts: {
     temperature: 0,
   };
   if (req.schema) {
+    // strict:false on purpose. OpenAI's strict json_schema subset forbids what
+    // these schemas use (nullable, objects without additionalProperties:false),
+    // so strict:true makes the OpenAI vendor path reject every request. Local
+    // servers (Ollama/llama.cpp/vLLM) grammar-constrain from the schema itself
+    // regardless of this flag, and the gateway re-parses and re-validates every
+    // response and falls back deterministically, so correctness never relies on
+    // the provider enforcing the shape.
     body.response_format = {
       type: 'json_schema',
-      json_schema: { name: req.task, strict: true, schema: req.schema },
+      json_schema: { name: req.task, strict: false, schema: req.schema },
     };
   }
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };

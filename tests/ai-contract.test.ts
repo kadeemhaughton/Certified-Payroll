@@ -31,6 +31,11 @@ describe('feature output contracts', () => {
     expect(validateAgainstSchema(out, classifySchema).ok).toBe(true);
   });
 
+  it('classify output validates even when a non-strict provider omits determination_id', () => {
+    const modelOut = { classification: 'Inside Wireman (Electrician)', confidence: 0.88, rationale: 'matched' };
+    expect(validateAgainstSchema(modelOut, classifySchema).ok).toBe(true);
+  });
+
   it('explain output validates against explainSchema', () => {
     const flags = validatePayroll([
       { workerName: 'A', classification: 'Carpenter', base: 45, fringe: 30, days: [8, 8, 10, 8, 8, 2, 0], apprentice: false },

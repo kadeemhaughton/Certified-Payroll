@@ -84,6 +84,7 @@ describe('runAi self-hosted path', () => {
     expect(body.stream).toBe(false);
     expect(body.temperature).toBe(0);
     expect(body.response_format.type).toBe('json_schema');
+    expect(body.response_format.json_schema.strict).toBe(false);
     expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
   });
 

@@ -57,49 +57,64 @@ export interface DraftResult {
   meta: { missing: string[]; responseDueOn: string; clock: AuditClockStatus };
 }
 
-const ATTACHABLE = new Set(['certified', 'filed']);
+// certified and everything downstream of it (lcp_review, filed) carry a frozen,
+// immutable CPR and must be enclosed, consistent with the weekly-post cron's
+// attachable set. A draft week is never attached.
+const ATTACHABLE = new Set(['certified', 'lcp_review', 'filed']);
 
 export function assembleAuditResponse(input: DraftInput): DraftResult {
   const { request, payrolls, asOf } = input;
-  const byWeek = new Map(payrolls.map((p) => [p.weekEnding, p]));
 
-  // Determine the weeks in scope: those requested, or every attachable week when
-  // no explicit list was given.
-  const scope =
-    input.requestedWeeks.length > 0
-      ? input.requestedWeeks
-      : payrolls.filter((p) => ATTACHABLE.has(p.status)).map((p) => p.weekEnding);
+  // Group attachable payrolls BY WEEK into a list. A single week can hold more
+  // than one certified payroll (several projects on a client-wide request, or an
+  // amended run), so collapsing to one per week would silently drop records from
+  // a legal response. Enclose every attachable payroll for each scoped week.
+  const attachableByWeek = new Map<string, CertifiedPayrollRef[]>();
+  for (const p of payrolls) {
+    if (!ATTACHABLE.has(p.status)) continue;
+    const arr = attachableByWeek.get(p.weekEnding) ?? [];
+    arr.push(p);
+    attachableByWeek.set(p.weekEnding, arr);
+  }
+
+  // Weeks in scope: those requested (de-duplicated), or every attachable week
+  // when no explicit list was given.
+  const scope = [
+    ...new Set(input.requestedWeeks.length > 0 ? input.requestedWeeks : [...attachableByWeek.keys()]),
+  ];
 
   const presentWeeks: string[] = [];
   const missing: string[] = [];
   const documentSet: DraftDocument[] = [];
 
   for (const week of scope) {
-    const p = byWeek.get(week);
-    if (!p || !ATTACHABLE.has(p.status)) {
+    const weekPayrolls = attachableByWeek.get(week) ?? [];
+    if (weekPayrolls.length === 0) {
       missing.push(week);
       continue;
     }
     presentWeeks.push(week);
-    if (p.cprPaths.length > 0) {
-      for (const path of p.cprPaths) {
+    for (const p of weekPayrolls) {
+      if (p.cprPaths.length > 0) {
+        for (const path of p.cprPaths) {
+          documentSet.push({
+            kind: 'cpr',
+            label: `Certified payroll ${p.payrollNumber}, week ending ${week}`,
+            storagePath: path,
+            source: 'certified_payroll',
+          });
+        }
+      } else {
+        // Certified but no export on file yet: it can be generated from the
+        // frozen snapshot. Flagged so a human knows it is to be produced.
         documentSet.push({
           kind: 'cpr',
-          label: `Certified payroll ${p.payrollNumber}, week ending ${week}`,
-          storagePath: path,
+          label: `Certified payroll ${p.payrollNumber}, week ending ${week} (to be generated)`,
+          storagePath: null,
+          generated: true,
           source: 'certified_payroll',
         });
       }
-    } else {
-      // Certified but no export on file yet: it can be generated from the frozen
-      // snapshot. Flagged so a human knows it is to be produced, not attached.
-      documentSet.push({
-        kind: 'cpr',
-        label: `Certified payroll ${p.payrollNumber}, week ending ${week} (to be generated)`,
-        storagePath: null,
-        generated: true,
-        source: 'certified_payroll',
-      });
     }
   }
 
