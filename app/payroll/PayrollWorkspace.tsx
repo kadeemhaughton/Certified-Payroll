@@ -63,6 +63,23 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
   const [banner, setBanner] = useState<{ kind: string; text: string } | null>(null);
   const [je, setJe] = useState<{ balanced: boolean; totals: { debitCents: number; creditCents: number }; lines: unknown } | null>(null);
 
+  // Phase 3 assistant: built-in deterministic helpers (no external model, no key).
+  const [explain, setExplain] = useState<{ flag: string; explanation: string; suggested_fix: string }[] | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [classifyInput, setClassifyInput] = useState('');
+  const [classifyResult, setClassifyResult] = useState<{
+    classification: string | null;
+    confidence: number;
+    determination_id: string | null;
+    rationale: string;
+  } | null>(null);
+  const [tsText, setTsText] = useState('');
+  const [tsResult, setTsResult] = useState<{
+    rows: { name: string; classification: string | null; hours_by_day: number[]; confidence: number; _issues?: string[] }[];
+    meta: { needsReview: boolean; lowConfidenceCount: number; parsedBy: string };
+    note?: string;
+  } | null>(null);
+
   const [reviewState, setReviewState] = useState<string>('preparing');
   const [reviewNote, setReviewNote] = useState<string | null>(null);
   const [canSubmit, setCanSubmit] = useState(false);
@@ -278,6 +295,54 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
     }
   }
 
+  async function onExplain() {
+    if (!payrollId) return;
+    setAiBusy(true);
+    try {
+      const res = await fetch('/api/ai/explain-validation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payrollId }),
+      });
+      const data = await res.json();
+      if (res.ok) setExplain(data.entries);
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  async function onClassify() {
+    if (!payrollId || !classifyInput.trim()) return;
+    setAiBusy(true);
+    try {
+      const res = await fetch('/api/ai/classify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: classifyInput, payrollId }),
+      });
+      const data = await res.json();
+      if (res.ok) setClassifyResult(data);
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  async function onPreviewTimesheet() {
+    if (!client || !tsText.trim()) return;
+    setAiBusy(true);
+    try {
+      const res = await fetch('/api/ai/ingest-timesheet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: tsText, firmClientId: client.id }),
+      });
+      const data = await res.json();
+      if (res.ok) setTsResult(data);
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
   const rank = statusRank(status);
 
   return (
@@ -431,7 +496,12 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
 
           {flags.length ? (
             <div className="panel">
-              <h2>Compliance checks</h2>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <h2 style={{ margin: 0 }}>Compliance checks</h2>
+                <button className="btn sm" onClick={onExplain} disabled={aiBusy}>
+                  Explain the flags
+                </button>
+              </div>
               {flags.map((f, i) => (
                 <div className="vitem" key={i}>
                   <span className={`vmark ${f.level}`}>
@@ -440,8 +510,124 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
                   <span>{f.message}</span>
                 </div>
               ))}
+              {explain ? (
+                <div style={{ marginTop: 12 }}>
+                  <h3 style={{ margin: '0 0 6px' }}>Explanations and suggested fixes</h3>
+                  {explain.map((e, i) => (
+                    <div key={i} style={{ marginBottom: 8 }}>
+                      <div className="help">{e.explanation}</div>
+                      <div>
+                        <b>Suggested fix:</b> {e.suggested_fix}
+                      </div>
+                    </div>
+                  ))}
+                  <p className="help">Built-in explanation, deterministic, no external model.</p>
+                </div>
+              ) : null}
             </div>
           ) : null}
+
+          <div className="panel">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <h2 style={{ margin: 0 }}>Assistant</h2>
+              <span className="chip neutral">Built-in · deterministic · no external model</span>
+            </div>
+            <p className="help" style={{ marginBottom: 10 }}>
+              Suggestions only. A person confirms before anything is added, imported, or certified.
+            </p>
+
+            <h3 style={{ margin: '8px 0 6px' }}>Classify work</h3>
+            <div className="row">
+              <div className="field" style={{ minWidth: 280 }}>
+                <label>Describe the work</label>
+                <input
+                  value={classifyInput}
+                  onChange={(e) => setClassifyInput(e.target.value)}
+                  placeholder="e.g. ran conduit and wired a panel"
+                />
+              </div>
+              <button className="btn" onClick={onClassify} disabled={aiBusy || !classifyInput.trim()}>
+                Suggest classification
+              </button>
+            </div>
+            {classifyResult ? (
+              <p className="help" style={{ marginTop: 8 }}>
+                {classifyResult.classification ? (
+                  <>
+                    <b>{classifyResult.classification}</b> ({Math.round(classifyResult.confidence * 100)}% confidence
+                    {classifyResult.determination_id ? ', determination on file' : ', no determination for this county'}
+                    ). {classifyResult.rationale}
+                  </>
+                ) : (
+                  <>No suggestion. {classifyResult.rationale}</>
+                )}
+              </p>
+            ) : null}
+
+            <h3 style={{ margin: '14px 0 6px' }}>Timesheet preview</h3>
+            <p className="help" style={{ marginBottom: 6 }}>
+              Paste CSV or TSV with a header row (Name, Classification, Mon..Sun). Preview only; hours are entered after a
+              person reviews them.
+            </p>
+            <textarea
+              value={tsText}
+              onChange={(e) => setTsText(e.target.value)}
+              rows={4}
+              style={{ width: '100%', fontFamily: 'monospace' }}
+              placeholder={'Name,Classification,Mon,Tue,Wed,Thu,Fri,Sat,Sun\nJ. Okafor,Electrician,8,8,9,8,8,0,0'}
+            />
+            <div className="row" style={{ marginTop: 6 }}>
+              <button className="btn" onClick={onPreviewTimesheet} disabled={aiBusy || !tsText.trim()}>
+                Preview rows
+              </button>
+            </div>
+            {tsResult ? (
+              tsResult.rows.length ? (
+                <div style={{ overflowX: 'auto', marginTop: 10 }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Name</th>
+                        <th>Classification</th>
+                        {DAYS.map((d) => (
+                          <th key={d} className="num">
+                            {d}
+                          </th>
+                        ))}
+                        <th>Confidence</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tsResult.rows.map((r, i) => (
+                        <tr key={i}>
+                          <td>{r.name}</td>
+                          <td className="help">{r.classification ?? '—'}</td>
+                          {r.hours_by_day.map((h, di) => (
+                            <td key={di} className="num">
+                              {formatHours(h)}
+                            </td>
+                          ))}
+                          <td>
+                            <span className={`chip ${r.confidence < 0.8 ? 'warn' : 'ok'}`}>
+                              {Math.round(r.confidence * 100)}%
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="help" style={{ marginTop: 6 }}>
+                    Parsed by {tsResult.meta.parsedBy}.{' '}
+                    {tsResult.meta.needsReview ? 'Some rows need review before import.' : 'All rows look clean.'}
+                  </p>
+                </div>
+              ) : (
+                <p className="help" style={{ marginTop: 8 }}>
+                  {tsResult.note ?? 'No rows parsed. Check the header row and columns.'}
+                </p>
+              )
+            ) : null}
+          </div>
 
           {computed ? <Cpr computed={computed} certified={certified} /> : null}
 

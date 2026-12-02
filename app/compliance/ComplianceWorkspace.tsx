@@ -39,6 +39,14 @@ export function ComplianceWorkspace({
   const [requestText, setRequestText] = useState('');
   const [receivedOn, setReceivedOn] = useState(asOf);
 
+  const [draft, setDraft] = useState<{
+    requestId: string;
+    coverText: string;
+    documentSet: { kind: string; label: string }[];
+    missing: string[];
+    aiRunId: string | null;
+  } | null>(null);
+
   const isApprover = role === 'onshore_approver' || role === 'admin';
   const clientProjects = useMemo(() => projects.filter((p) => p.firmClientId === clientId), [projects, clientId]);
 
@@ -116,6 +124,60 @@ export function ComplianceWorkspace({
     }
   }
 
+  async function draftResponse(id: string) {
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await fetch('/api/ai/draft-audit-response', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ auditRequestId: id }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ kind: 'crit', text: data.error ?? 'Draft failed' });
+        return;
+      }
+      setDraft({
+        requestId: id,
+        coverText: data.draft.coverText,
+        documentSet: data.draft.documentSet,
+        missing: data.draft.meta.missing,
+        aiRunId: data.aiRunId ?? null,
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function acceptDraft() {
+    if (!draft) return;
+    const path = window.prompt(
+      'Storage path for the assembled response package:',
+      `audit-response/${draft.requestId}.pdf`,
+    );
+    if (!path) return;
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/audit-requests/${draft.requestId}/attach-response`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ responsePath: path, aiRunId: draft.aiRunId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ kind: 'crit', text: data.error ?? 'Attach failed' });
+        return;
+      }
+      setBanner({ kind: 'ok', text: 'Response attached and recorded in the audit log.' });
+      setDraft(null);
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       {banner ? <div className={`banner ${banner.kind}`}>{banner.text}</div> : null}
@@ -155,6 +217,9 @@ export function ComplianceWorkspace({
                     <td>
                       {r.status === 'open' ? (
                         <span style={{ display: 'flex', gap: 6 }}>
+                          <button className="btn sm" onClick={() => draftResponse(r.id)} disabled={busy}>
+                            Draft response
+                          </button>
                           <button className="btn sm" onClick={() => attachResponse(r.id)} disabled={busy}>
                             Attach
                           </button>
@@ -180,6 +245,43 @@ export function ComplianceWorkspace({
           </table>
         </div>
       </div>
+
+      {draft ? (
+        <div className="panel">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <h2 style={{ margin: 0 }}>Drafted response</h2>
+            <span className="chip neutral">Built-in · deterministic · no external model</span>
+          </div>
+          <p className="help">
+            Nothing is sent. Review the cover note and enclosures, then accept to attach and record it. A person
+            still signs and files.
+          </p>
+          <h3 style={{ margin: '8px 0 6px' }}>Cover note</h3>
+          <pre style={{ whiteSpace: 'pre-wrap', padding: 12, borderRadius: 8, border: '1px solid var(--border, #8884)' }}>
+            {draft.coverText}
+          </pre>
+          <h3 style={{ margin: '12px 0 6px' }}>Enclosures</h3>
+          <ul>
+            {draft.documentSet.map((d, i) => (
+              <li key={i}>{d.label}</li>
+            ))}
+          </ul>
+          {draft.missing.length ? (
+            <p className="help">
+              <b>Not available:</b> {draft.missing.join(', ')} (no certified payroll on file for those weeks; never
+              fabricated).
+            </p>
+          ) : null}
+          <div className="row" style={{ marginTop: 10 }}>
+            <button className="btn primary" onClick={acceptDraft} disabled={busy}>
+              Accept &amp; attach
+            </button>
+            <button className="btn" onClick={() => setDraft(null)} disabled={busy}>
+              Dismiss
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <div className="panel">
         <h2>Log a request</h2>
