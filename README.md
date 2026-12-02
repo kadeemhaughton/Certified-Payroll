@@ -89,6 +89,10 @@ The suites:
   later rate change).
 - `tests/exports.snapshot.test.ts`: known-good CSV and XML samples.
 - `tests/crypto.test.ts`: AES-256-GCM token encryption round-trip.
+- `tests/audit-clock.test.ts`: the Labor Code 1776 ten-day clock golden cases.
+- `tests/regwatch.test.ts`: content hash, determination diff, DIR cycle selection,
+  re-validation, the version-tolerant DIR/SAM parsers (with drift alerts), watch
+  targets, and the QBO idempotency identifiers.
 - `tests/rls.integration.test.ts`: runs against a live Supabase project when
   `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are set
   (otherwise skipped). Proves RLS isolation, the onshore_approver certification
@@ -142,10 +146,61 @@ scripts/seed-users.mjs  demo users via the Auth admin API
 tests/               engine, tie-out, snapshot, crypto, RLS integration
 ```
 
+## Phase 2 (built)
+
+Phase 2 adds the multi-client workflow and the regulatory spine, all preserving
+the Phase 1 invariants (money tie-outs, certified-payroll immutability,
+append-only `audit_log`, RLS client isolation, no invented rates).
+
+- Roles and approval workflow. An explicit preparer to approver handoff modeled as
+  a `review_state` (preparing, submitted, changes_requested) within `status=draft`,
+  so the compliance milestones in `payroll_status` are unchanged. Certification now
+  requires the payroll to have been submitted first. Submit and request-changes run
+  through `SECURITY DEFINER` functions.
+- Admin console (`/admin`, admin only). Manage users, roles, and client
+  assignments. User creation uses the Supabase Auth admin API behind a mandatory
+  server-side admin check; a database trigger keeps at least one admin; users are
+  disabled, not deleted, to preserve the audit actor.
+- Audit-request tracker (`/compliance`). The Labor Code 1776 ten-day clock, with
+  create / close / attach-response flowing through `SECURITY DEFINER` functions and
+  a write-guard so no state change skips the `audit_log`.
+- Regulatory watch (`/regulatory-watch`). A daily Vercel cron pulls DIR OPRL
+  (and SAM.gov where a WD is known), content-hashes and diffs against the in-force
+  determination, and queues a pending flag. No rate goes into force until an
+  onshore approver accepts it; approval re-validates the affected open draft
+  payrolls. Parsers alert on format drift instead of emitting a wrong rate.
+- QuickBooks production hardening. Posting is idempotent (one journal entry per
+  payroll via a unique claim plus DocNumber reconciliation), certified-snapshot
+  only, env-matched, token-refreshing, with a disconnect/revoke endpoint and a
+  per-client account mapping. The money (`buildJournalEntry`) is unchanged.
+
+### Decisions defaulted, pending your confirmation
+
+Defaulted conservatively and isolated so a change is cheap:
+
+- Labor Code 1776 clock = 10 calendar days (stricter, earlier deadline), isolated
+  in `LC1776_RESPONSE_DAYS` with an injectable holiday calendar off by default.
+  Calendar vs business days (and whether CCP 12a rolls a weekend/holiday deadline)
+  is a legal question for counsel.
+- Certification requires an explicit submit-for-review first, enforced in the
+  database.
+- The bid-date-to-cycle rule follows Labor Code 1773.2 (the determination in force
+  when bids were advertised); near a cycle boundary it flags rather than guesses.
+  Verify against the DIR Superseded index before unattended use.
+- On approval, affected draft payrolls are flagged for re-review, not silently
+  re-pointed.
+- QuickBooks first-party vs multi-tenant affects only Intuit's review path, not the
+  code. The weekly post runs as a cron gated to certified snapshots and the onshore
+  approver.
+
+New env vars: `INTUIT_MINORVERSION` (pinned Intuit minor version) and `CRON_SECRET`
+(guards `/api/jobs/*`; Vercel injects the Authorization header when it is set).
+
 ## Phasing
 
-Phase 1 (this): the deterministic spine above. Phase 2: the roles and approval
-workflow (started), audit-request tracking, the regulatory-watch cron over DIR
-OPRL and SAM.gov, and QuickBooks to production. Phase 3: the provider-agnostic AI
-gateway and the five AI features, each returning a draft a human accepts, logged
-to `ai_runs`, with PII stripped before any model call.
+Phase 1 and Phase 2 are built (see above). Phase 3 is next: the provider-agnostic
+AI gateway and the five AI features (timesheet ingestion, classification,
+determination parsing, failure explanation, audit-response assembly), each
+returning a draft a human accepts, logged to `ai_runs`, with PII stripped before
+any model call. The audit tracker's attach-response hook and the regulatory-watch
+parsers are the seams those features plug into.

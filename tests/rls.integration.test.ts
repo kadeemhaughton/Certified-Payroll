@@ -61,57 +61,82 @@ describe.skipIf(!RUN)('RLS and certification (integration)', () => {
     expect(error?.message ?? '').toMatch(/onshore_approver/i);
   });
 
-  it('an approver certifies; the snapshot is frozen and the action is audited', async () => {
-    const c = await signIn('approver@plumbline.test');
-    const payrollNumber = 90000 + Math.floor(Math.random() * 9000);
+  const CARPENTER_WEEK = [8, 8, 10, 8, 8, 0, 0];
+  const CARPENTER_COMPUTED = () =>
+    computePayroll([
+      { workerName: 'M. Delgado', classification: 'Carpenter (Journeyman)', base: 45, fringe: 30, days: CARPENTER_WEEK },
+    ]);
 
-    const { data: created, error: e1 } = await c
+  async function createDraft(preparer: Awaited<ReturnType<typeof signIn>>, num: number): Promise<string> {
+    const { data: created, error } = await preparer
       .from('payrolls')
-      .insert({ project_id: PROJECT, week_ending: '2026-11-29', payroll_number: payrollNumber, status: 'draft' })
+      .insert({ project_id: PROJECT, week_ending: '2026-11-29', payroll_number: num, status: 'draft' })
       .select('id')
       .single();
-    expect(e1).toBeFalsy();
+    expect(error).toBeFalsy();
     const payrollId = created!.id;
-
-    const { error: e2 } = await c.from('payroll_lines').insert({
+    await preparer.from('payroll_lines').insert({
       payroll_id: payrollId,
       worker_id: WORKER,
       classification: 'Carpenter (Journeyman)',
       determination_id: DET_CARP,
-      hours_by_day_json: [8, 8, 10, 8, 8, 0, 0],
+      hours_by_day_json: CARPENTER_WEEK,
     });
-    expect(e2).toBeFalsy();
+    return payrollId;
+  }
 
-    const computed = computePayroll([
-      { workerName: 'M. Delgado', classification: 'Carpenter (Journeyman)', base: 45, fringe: 30, days: [8, 8, 10, 8, 8, 0, 0] },
-    ]);
-    const { data: certified, error: e3 } = await c.rpc('certify_payroll', {
+  it('an approver cannot certify a draft that was never submitted for review', async () => {
+    const preparer = await signIn('preparer@plumbline.test');
+    const payrollId = await createDraft(preparer, 91000 + Math.floor(Math.random() * 8000));
+    const approver = await signIn('approver@plumbline.test');
+    const { error } = await approver.rpc('certify_payroll', {
       p_payroll_id: payrollId,
-      p_computed: computed as unknown as never,
+      p_computed: CARPENTER_COMPUTED() as unknown as never,
     });
-    expect(e3).toBeFalsy();
+    expect(error).toBeTruthy();
+    expect(error?.message ?? '').toMatch(/submitted for review/i);
+  });
+
+  it('submit then certify: the handoff holds, the snapshot is frozen and audited', async () => {
+    const preparer = await signIn('preparer@plumbline.test');
+    const payrollId = await createDraft(preparer, 92000 + Math.floor(Math.random() * 7000));
+    const { error: eSubmit } = await preparer.rpc('submit_for_review', { p_payroll_id: payrollId });
+    expect(eSubmit).toBeFalsy();
+
+    const approver = await signIn('approver@plumbline.test');
+    const { data: certified, error: eCertify } = await approver.rpc('certify_payroll', {
+      p_payroll_id: payrollId,
+      p_computed: CARPENTER_COMPUTED() as unknown as never,
+    });
+    expect(eCertify).toBeFalsy();
     expect((certified as { status: string }).status).toBe('certified');
 
-    // Immutable: the computed_json snapshot cannot be altered after certification.
-    const { error: eTamper } = await c
+    const { error: eTamper } = await approver
       .from('payrolls')
       .update({ computed_json: { tampered: true } as unknown as never })
       .eq('id', payrollId);
     expect(eTamper).toBeTruthy();
 
-    // Certifying again fails (no longer a draft).
-    const { error: eAgain } = await c.rpc('certify_payroll', {
+    const { error: eAgain } = await approver.rpc('certify_payroll', {
       p_payroll_id: payrollId,
-      p_computed: computed as unknown as never,
+      p_computed: CARPENTER_COMPUTED() as unknown as never,
     });
     expect(eAgain).toBeTruthy();
 
-    // The certification is in the append-only audit log.
-    const { data: logs } = await c
+    const { data: logs } = await approver
       .from('audit_log')
       .select('action, entity_id')
       .eq('entity_id', payrollId)
       .eq('action', 'certify');
     expect((logs ?? []).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('a preparer cannot approve a determination change or close an audit request', async () => {
+    const preparer = await signIn('preparer@plumbline.test');
+    const zero = '00000000-0000-0000-0000-000000000000';
+    const approve = await preparer.rpc('approve_regulatory_flag', { p_flag_id: zero });
+    expect(approve.error?.message ?? '').toMatch(/onshore_approver/i);
+    const close = await preparer.rpc('close_audit_request', { p_id: zero });
+    expect(close.error?.message ?? '').toMatch(/onshore_approver/i);
   });
 });
