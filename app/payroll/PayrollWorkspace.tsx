@@ -85,7 +85,10 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
   const [canRequestChanges, setCanRequestChanges] = useState(false);
 
   const certified = status !== 'draft';
-  const submitted = reviewState === 'submitted';
+  // Only a draft that is genuinely awaiting approval is "submitted"; a certified
+  // or filed payroll leaves review_state dangling at 'submitted', which must not
+  // show the awaiting-approval banner or re-lock the (already frozen) inputs.
+  const submitted = status === 'draft' && reviewState === 'submitted';
 
   const loadPayroll = useCallback(async (id: string) => {
     setBusy(true);
@@ -93,6 +96,16 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
     setComputed(null);
     setFlags([]);
     setJe(null);
+    // Scope the assistant state to the payroll it was generated for, so a preview
+    // parsed for one payroll can never be imported into another.
+    setExplain(null);
+    setTsResult(null);
+    setTsText('');
+    setSuggestNote(null);
+    setAwName('');
+    setAwDesc('');
+    setAwClass('');
+    setAwSsn('');
     try {
       const res = await fetch(`/api/payroll/${id}`);
       const data = await res.json();
@@ -523,16 +536,19 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
           <div className="panel">
             <div className="stepper">
               {STATUS_STEPS.map((s, i) => {
-                const done = i < rank || (i === rank && status === s.key && i < STATUS_STEPS.length);
-                const isDone = i < rank;
-                const active = i === rank;
+                const isLast = i === STATUS_STEPS.length - 1;
+                // Complete when the payroll has moved past this step, or it is the
+                // terminal step and the payroll has reached it (so "filed" shows a
+                // check, not a perpetually-active dot).
+                const complete = i < rank || (i === rank && isLast);
+                const active = i === rank && !isLast;
                 return (
                   <span key={s.key} style={{ display: 'contents' }}>
-                    <span className={`step ${isDone ? 'done' : active ? 'active' : ''}`}>
-                      <span className="dot">{isDone ? '✓' : i + 1}</span>
+                    <span className={`step ${complete ? 'done' : active ? 'active' : ''}`}>
+                      <span className="dot">{complete ? '✓' : i + 1}</span>
                       <span>{s.label}</span>
                     </span>
-                    {i < STATUS_STEPS.length - 1 ? <span className={`stepbar ${isDone ? 'done' : ''}`} /> : null}
+                    {!isLast ? <span className={`stepbar ${i < rank ? 'done' : ''}`} /> : null}
                   </span>
                 );
               })}

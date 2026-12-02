@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { loadPayrollContext } from '@/lib/db/queries';
-import { computePayroll } from '@/lib/engine';
+import { computePayroll, validatePayroll } from '@/lib/engine';
 import type { Json } from '@/lib/db/database.types';
 
 // Certification. The onshore_approver gate, the immutable computed_json snapshot,
@@ -23,6 +23,18 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   }
 
   const computed = computePayroll(ctx.inputs);
+
+  // Never certify under penalty of perjury with an unresolved rate (zero pay on a
+  // line with hours) or any other critical flag. The engine is the source of
+  // truth for what is blocking.
+  const blocking = validatePayroll(ctx.inputs).filter((f) => f.level === 'crit');
+  if (blocking.length > 0) {
+    return NextResponse.json(
+      { error: `cannot certify: ${blocking.map((f) => f.message).join(' ')}`, flags: blocking },
+      { status: 422 },
+    );
+  }
+
   const { data, error } = await supabase.rpc('certify_payroll', {
     p_payroll_id: id,
     p_computed: computed as unknown as Json,

@@ -317,5 +317,20 @@ export function validatePayroll(inputs: PayrollLineInput[]): ValidationFlag[] {
     });
   }
 
+  // A line with hours but no resolved wage rate computes to zero pay. That would
+  // tie out arithmetically (0 == 0) yet underpay the worker, so it is a critical
+  // flag, not a silent pass: the classification must map to a determination
+  // before the payroll can be certified.
+  const missingRate = computed.lines.filter((l) => l.hours > 0 && l.baseRateCents === 0).map((l) => l.workerName);
+  if (missingRate.length > 0) {
+    flags.push({
+      code: 'missing_rate',
+      level: 'crit',
+      message: `No wage determination resolved for ${missingRate.length} line${
+        missingRate.length === 1 ? '' : 's'
+      } with hours (${missingRate.join(', ')}); pay computes to zero. Set each to a classification with a determination before certifying.`,
+    });
+  }
+
   return flags;
 }

@@ -27,12 +27,42 @@ function norm(s: string): string {
   return s.trim().toLowerCase();
 }
 
-// The determination the engine would apply for a classification on this project:
-// the newest row for the project county whose effective date is on or before the
-// week ending, matching the classification label or the craft. Null (not
-// guessed) when none is in force; the line is still created so the preparer can
-// correct the classification, and the engine computes zero pay until a rate
-// exists.
+type DeterminationRow = Database['public']['Tables']['determinations']['Row'];
+
+// Pure selection of the in-force determination for a classification as of a week:
+// the row with the greatest effective_on that is on or before the week AND has
+// not expired (expires_on null, or after the week), breaking an effective_on tie
+// by the greatest version so a same-effective-date corrected reissue wins over
+// the row it superseded. Matches on the classification label or the craft. This
+// mirrors how approve_regulatory_flag supersedes a prior row (it sets the prior
+// expires_on to the new effective date), so an expired/superseded rate is never
+// bound to a line. Null (not guessed) when none is in force.
+export function selectInForceDeterminationRow(
+  rows: DeterminationRow[],
+  classification: string,
+  weekEnding: string,
+): DeterminationRow | null {
+  const want = norm(classification);
+  let best: DeterminationRow | null = null;
+  for (const d of rows) {
+    if (d.effective_on > weekEnding) continue;
+    if (d.expires_on !== null && d.expires_on <= weekEnding) continue; // expired / superseded
+    if (norm(d.classification) !== want && norm(d.craft) !== want) continue;
+    if (
+      best === null ||
+      d.effective_on > best.effective_on ||
+      (d.effective_on === best.effective_on && d.version > best.version)
+    ) {
+      best = d;
+    }
+  }
+  return best;
+}
+
+// The determination the engine would apply for a classification on this project.
+// The line is still created when none is in force (determinationId null) so the
+// preparer can correct the classification; the engine then flags the zero-rate
+// line (missing_rate) and certification is blocked until it resolves.
 export async function resolveDeterminationId(
   supabase: DbClient,
   classification: string,
@@ -40,15 +70,13 @@ export async function resolveDeterminationId(
   weekEnding: string,
 ): Promise<string | null> {
   if (!county) return null;
-  const { data } = await supabase.from('determinations').select('*').eq('county', county);
-  let best: Database['public']['Tables']['determinations']['Row'] | null = null;
-  for (const d of data ?? []) {
-    if (d.effective_on > weekEnding) continue;
-    const match = norm(d.classification) === norm(classification) || norm(d.craft) === norm(classification);
-    if (!match) continue;
-    if (best === null || d.effective_on > best.effective_on) best = d;
-  }
-  return best?.id ?? null;
+  const { data } = await supabase
+    .from('determinations')
+    .select('*')
+    .eq('county', county)
+    .order('effective_on', { ascending: false })
+    .order('version', { ascending: false });
+  return selectInForceDeterminationRow(data ?? [], classification, weekEnding)?.id ?? null;
 }
 
 export async function createPayrollLine(
@@ -58,11 +86,14 @@ export async function createPayrollLine(
 ): Promise<CreateLineResult> {
   const { data: payroll } = await supabase
     .from('payrolls')
-    .select('id, status, week_ending, project_id')
+    .select('id, status, review_state, week_ending, project_id')
     .eq('id', payrollId)
     .maybeSingle();
   if (!payroll) return { ok: false, status: 404, error: 'payroll not found or not accessible' };
   if (payroll.status !== 'draft') return { ok: false, status: 409, error: 'only a draft payroll can be edited' };
+  if (payroll.review_state === 'submitted') {
+    return { ok: false, status: 409, error: 'payroll is submitted for review; it is locked until the approver acts' };
+  }
 
   const { data: project } = await supabase
     .from('projects')

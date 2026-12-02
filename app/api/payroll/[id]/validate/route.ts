@@ -17,7 +17,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!ctx) return NextResponse.json({ error: 'payroll not found or not accessible' }, { status: 404 });
 
   const body = (await req.json().catch(() => ({}))) as { lines?: { id: string; days: number[] }[] };
-  if (body.lines?.length && ctx.payroll.status === 'draft') {
+  // Hours persist only on an editable draft: a submitted draft is locked until
+  // the approver acts (also enforced by the payroll_lines trigger).
+  if (body.lines?.length && ctx.payroll.status === 'draft' && ctx.payroll.review_state !== 'submitted') {
     for (const line of body.lines) {
       const days = line.days.slice(0, 7).map((h) => Math.max(0, Math.min(16, Number(h) || 0)));
       const { error } = await supabase

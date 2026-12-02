@@ -3,11 +3,37 @@ import {
   computeDay,
   computeEntry,
   computePayroll,
+  validatePayroll,
   fringeCredit,
   latePenalty,
   apprenticeMinimum,
 } from '@/lib/engine';
 import { centsToAmountString } from '@/lib/money';
+
+describe('validatePayroll missing_rate guard', () => {
+  it('flags a line with hours but no resolved rate as critical', () => {
+    const flags = validatePayroll([
+      { workerName: 'Z', classification: 'Unknown', base: 0, fringe: 0, days: [8, 8, 8, 8, 8, 0, 0], apprentice: false },
+    ]);
+    const f = flags.find((x) => x.code === 'missing_rate');
+    expect(f).toBeDefined();
+    expect(f?.level).toBe('crit');
+  });
+
+  it('does not flag missing_rate when the line has a rate', () => {
+    const flags = validatePayroll([
+      { workerName: 'A', classification: 'Carpenter', base: 45, fringe: 30, days: [8, 8, 8, 8, 8, 0, 0], apprentice: false },
+    ]);
+    expect(flags.some((x) => x.code === 'missing_rate')).toBe(false);
+  });
+
+  it('does not flag a zero-hours line with no rate (nothing worked, nothing owed)', () => {
+    const flags = validatePayroll([
+      { workerName: 'Z', classification: 'Unknown', base: 0, fringe: 0, days: [0, 0, 0, 0, 0, 0, 0], apprentice: false },
+    ]);
+    expect(flags.some((x) => x.code === 'missing_rate')).toBe(false);
+  });
+});
 
 describe('computeDay (California daily split)', () => {
   it('8 straight, 9 to 12 overtime, beyond 12 double time', () => {
