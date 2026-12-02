@@ -50,7 +50,7 @@ export async function POST(req: Request) {
       subCustomerRef: 'project',
       classRef: 'public-works',
     };
-    const je = buildJournalEntry(computed, previewMapping, { docNumber: qboDocNumber(ctx.payroll.payroll_number) });
+    const je = buildJournalEntry(computed, previewMapping, { docNumber: qboDocNumber(ctx.payroll.id, ctx.payroll.payroll_number) });
     const totals = journalEntryTotalsCents(je);
     return NextResponse.json({
       dryRun: true,

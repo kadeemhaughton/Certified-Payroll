@@ -98,12 +98,22 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   const svc = createSupabaseServiceClient();
   const { data: target } = await svc.from('user_profiles').select('role').eq('id', id).maybeSingle();
   if (target?.role === 'admin') {
-    const { count } = await svc
-      .from('user_profiles')
-      .select('*', { count: 'exact', head: true })
-      .eq('role', 'admin');
-    if ((count ?? 0) <= 1) {
-      return NextResponse.json({ error: 'cannot disable the last admin' }, { status: 400 });
+    // Disabling bans the user without changing their role, so counting admin rows
+    // would include already-disabled admins. Require at least one OTHER admin who
+    // can still sign in.
+    const { data: admins } = await svc.from('user_profiles').select('id').eq('role', 'admin');
+    const others = (admins ?? []).map((a) => a.id).filter((aid) => aid !== id);
+    let hasActiveOther = false;
+    for (const aid of others) {
+      const { data: u } = await svc.auth.admin.getUserById(aid);
+      const bannedUntil = (u?.user as { banned_until?: string | null } | null)?.banned_until;
+      if (u?.user && !bannedUntil) {
+        hasActiveOther = true;
+        break;
+      }
+    }
+    if (!hasActiveOther) {
+      return NextResponse.json({ error: 'cannot disable the last active admin' }, { status: 400 });
     }
   }
 

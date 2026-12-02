@@ -24,3 +24,11 @@ export function normalizeForHash(raw: string): string {
 export function contentHash(raw: string): string {
   return createHash('sha256').update(normalizeForHash(raw), 'utf8').digest('hex');
 }
+
+// A per-candidate hash for the pending-flag dedup. The whole-page content hash is
+// identical for every classification on a county page, so the flag must be keyed
+// on the specific classification and its proposed figures, or only the first
+// changed classification in a county would ever get a flag.
+export function flagContentHash(parts: Array<string | number | null | undefined>): string {
+  return createHash('sha256').update(parts.map((p) => String(p ?? '')).join('|'), 'utf8').digest('hex');
+}

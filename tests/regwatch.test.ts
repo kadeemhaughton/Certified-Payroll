@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { contentHash, normalizeForHash } from '@/lib/regwatch/hash';
+import { contentHash, normalizeForHash, flagContentHash } from '@/lib/regwatch/hash';
 import { diffDetermination, hasChange } from '@/lib/regwatch/diff';
 import { selectCycleForBidDate } from '@/lib/regwatch/cycle';
 import { selectDeterminationForLine, revalidateOpenPayrolls } from '@/lib/regwatch/select';
@@ -177,6 +177,30 @@ describe('parseDirCountyTable / parseDirCurrencyToCents', () => {
     expect(res.parseShapeOk).toBe(false);
     expect(res.rows).toHaveLength(0);
   });
+
+  it('does not double-count a combined fringe column', () => {
+    // One combined "Health, Welfare & Pension" column matches two keyword groups;
+    // it must be summed once.
+    const combined = `
+      <table>
+        <tr><th>Classification</th><th>Basic Hourly Rate</th><th>Health, Welfare &amp; Pension</th><th>Vacation/Holiday</th><th>Training</th></tr>
+        <tr><td>Carpenter (Journeyman)</td><td>$45.00</td><td>$22.00</td><td>$5.00</td><td>$3.00</td></tr>
+      </table>`;
+    const res = parseDirCountyTable(combined, ctx);
+    expect(res.parseShapeOk).toBe(true);
+    expect(res.rows[0].baseRateCents).toBe(4500);
+    expect(res.rows[0].fringeRateCents).toBe(3000); // 2200 + 500 + 300, combined column once
+  });
+});
+
+describe('flagContentHash (per-candidate dedup key)', () => {
+  it('differs by classification and matches on identical inputs', () => {
+    const a = flagContentHash(['page', 'Carpenter (Journeyman)', 4500, 3000, '2026-09-01']);
+    const b = flagContentHash(['page', 'Cement Mason', 4000, 2800, '2026-09-01']);
+    const aAgain = flagContentHash(['page', 'Carpenter (Journeyman)', 4500, 3000, '2026-09-01']);
+    expect(a).not.toBe(b);
+    expect(a).toBe(aAgain);
+  });
 });
 
 describe('parseSamWd (version-tolerant DBRA .txt)', () => {
@@ -225,8 +249,10 @@ describe('buildWatchTargets', () => {
 });
 
 describe('QBO idempotency identifiers', () => {
-  it('DocNumber and Request-Id are stable', () => {
-    expect(qboDocNumber(14)).toBe('PR-14');
+  it('DocNumber is per-payroll unique (no cross-project realm collision) and Request-Id is stable', () => {
+    expect(qboDocNumber('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', 14)).toBe('PR-14-aaaaaa');
+    // Same payroll number, different payroll -> different DocNumber.
+    expect(qboDocNumber('ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee', 14)).toBe('PR-14-ffffff');
     expect(qboRequestId('abc-123')).toBe('plumbline-abc-123');
   });
 });

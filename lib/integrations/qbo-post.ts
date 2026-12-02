@@ -50,7 +50,7 @@ export type QboPostOutcome =
 
 export function buildJournalForContext(ctx: QboPostContext): QboJournalEntryPayload {
   return buildJournalEntry(ctx.computed, ctx.mapping, {
-    docNumber: qboDocNumber(ctx.payrollNumber),
+    docNumber: qboDocNumber(ctx.payrollId, ctx.payrollNumber),
     privateNote: `Plumbline certified payroll ${ctx.payrollNumber}, week ending ${ctx.weekEnding}`,
   });
 }
@@ -93,7 +93,7 @@ async function ensureAccessToken(
 export async function claimAndPost(svc: Svc, ctx: QboPostContext, dryRun: boolean): Promise<QboPostOutcome> {
   const je = buildJournalForContext(ctx);
   const totals = journalEntryTotalsCents(je);
-  const docNumber = qboDocNumber(ctx.payrollNumber);
+  const docNumber = qboDocNumber(ctx.payrollId, ctx.payrollNumber);
   const requestId = qboRequestId(ctx.payrollId);
   const grossCents = ctx.computed.totals.grossCents;
 
@@ -110,7 +110,12 @@ export async function claimAndPost(svc: Svc, ctx: QboPostContext, dryRun: boolea
     return { kind: 'already_posted', qboEntryId: existing.qbo_entry_id, docNumber };
   }
   if (existing?.status === 'pending') {
-    return { kind: 'in_progress' };
+    // A fresh pending row means another request is mid-flight. A stale one is a
+    // crashed/timed-out attempt; take it over (the row already exists, and the
+    // DocNumber reconciliation below adopts the entry if it did post).
+    const STALE_MS = 10 * 60 * 1000;
+    const ageMs = Date.now() - new Date(existing.created_at).getTime();
+    if (ageMs < STALE_MS) return { kind: 'in_progress' };
   }
   if (!existing) {
     const ins = await svc

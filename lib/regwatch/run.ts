@@ -8,7 +8,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/lib/db/database.types';
 import { buildWatchTargets } from '@/lib/regwatch/targets';
 import { fetchDirCounty } from '@/lib/regwatch/fetchers';
-import { contentHash } from '@/lib/regwatch/hash';
+import { contentHash, flagContentHash } from '@/lib/regwatch/hash';
 import { diffDetermination, hasChange } from '@/lib/regwatch/diff';
 import type { InForceDetermination, RateCandidate } from '@/lib/regwatch/types';
 
@@ -72,7 +72,7 @@ export async function runRegulatoryWatch(svc: Svc): Promise<RegWatchSummary> {
   for (const target of targets) {
     const result = await fetchDirCounty(target);
     summary.fetched += 1;
-    const hash = result.rawText ? contentHash(result.rawText) : contentHash(`${result.sourceUrl}|${result.error ?? 'error'}`);
+    const pageHash = result.rawText ? contentHash(result.rawText) : contentHash(`${result.sourceUrl}|${result.error ?? 'error'}`);
 
     const { data: fetchRow } = await svc
       .from('regulatory_fetches')
@@ -80,7 +80,7 @@ export async function runRegulatoryWatch(svc: Svc): Promise<RegWatchSummary> {
         provider: 'dir',
         source_url: result.sourceUrl,
         scope: { county: target.county, craft: target.craft, classification: target.classification, cycle_id: target.cycleId },
-        content_hash: hash,
+        content_hash: pageHash,
         raw_text: result.rawText ? result.rawText.slice(0, 100_000) : null,
         format: 'html',
         http_status: result.httpStatus,
@@ -96,11 +96,10 @@ export async function runRegulatoryWatch(svc: Svc): Promise<RegWatchSummary> {
       continue; // alert raised; never emit a rate on drift
     }
 
-    const candidate =
-      result.parse.rows.find((r) => norm(r.classification) === norm(target.classification)) ??
-      result.parse.rows.find(
-        (r) => norm(r.classification).includes(norm(target.classification)) || norm(target.classification).includes(norm(r.classification)),
-      );
+    // Exact normalized classification match only. A fuzzy match could attach a
+    // page row to the wrong classification; the engine resolves lines by exact
+    // classification anyway, so a mis-attached rate would be dead or misleading.
+    const candidate = result.parse.rows.find((r) => norm(r.classification) === norm(target.classification));
     if (!candidate) continue;
 
     const { data: inForceRows } = await svc
@@ -130,11 +129,13 @@ export async function runRegulatoryWatch(svc: Svc): Promise<RegWatchSummary> {
     if (!hasChange(diff)) continue;
     summary.changed += 1;
 
-    // Dedupe: skip if an identical pending flag already exists.
+    // Per-candidate hash so distinct classifications on the same county page get
+    // distinct pending flags (the whole-page hash is identical for all of them).
+    const flagHash = flagContentHash([pageHash, candidate.classification, candidate.baseRateCents, candidate.fringeRateCents, candidate.effectiveOn]);
     const { data: existing } = await svc
       .from('regulatory_watch_flags')
       .select('id')
-      .eq('content_hash', hash)
+      .eq('content_hash', flagHash)
       .eq('status', 'pending')
       .limit(1);
     if ((existing ?? []).length > 0) continue;
@@ -152,7 +153,7 @@ export async function runRegulatoryWatch(svc: Svc): Promise<RegWatchSummary> {
       proposed_base_rate_cents: candidate.baseRateCents,
       proposed_fringe_rate_cents: candidate.fringeRateCents,
       source_url: candidate.sourceUrl ?? result.sourceUrl,
-      content_hash: hash,
+      content_hash: flagHash,
       in_force_determination_id: inForce?.id ?? null,
       diff_json: diff as unknown as Database['public']['Tables']['regulatory_watch_flags']['Insert']['diff_json'],
     });

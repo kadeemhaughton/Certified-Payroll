@@ -101,8 +101,12 @@ export function journalEntryTotalsCents(je: QboJournalEntryPayload): {
 // and the cold-start reconciliation key (query QBO by DocNumber before creating a
 // duplicate). The Request-Id is stable per payroll so Intuit de-dupes retries of
 // the same claim.
-export function qboDocNumber(payrollNumber: number): string {
-  return `PR-${payrollNumber}`;
+// DocNumber must be unique within a QBO realm. payroll_number is unique only per
+// project, but a realm spans a client's many projects, so the payroll id is mixed
+// in to avoid a cross-project collision (which would otherwise make the
+// reconciliation query adopt the wrong journal entry).
+export function qboDocNumber(payrollId: string, payrollNumber: number): string {
+  return `PR-${payrollNumber}-${payrollId.replace(/-/g, '').slice(0, 6)}`;
 }
 
 export function qboRequestId(payrollId: string): string {

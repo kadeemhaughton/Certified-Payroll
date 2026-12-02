@@ -46,13 +46,20 @@ function mapColumns(header: string[]): ColumnMap | null {
   const idx = (pred: (h: string) => boolean) => header.findIndex((h) => pred(h.toLowerCase()));
   const classification = idx((h) => h.includes('classification') || h.includes('craft'));
   const base = idx((h) => h.includes('basic') && h.includes('hourly'));
+  // De-duplicate: a single combined header (e.g. "Health, Welfare & Pension")
+  // can satisfy more than one keyword predicate and resolve to the same column
+  // index; summing it once avoids double-counting the fringe.
   const fringeCols = [
-    idx((h) => h.includes('health') || h.includes('welfare') || h === 'h&w'),
-    idx((h) => h.includes('pension')),
-    idx((h) => h.includes('vacation')),
-    idx((h) => h.includes('training')),
-    idx((h) => h.includes('other')),
-  ].filter((i) => i >= 0);
+    ...new Set(
+      [
+        idx((h) => h.includes('health') || h.includes('welfare') || h === 'h&w'),
+        idx((h) => h.includes('pension')),
+        idx((h) => h.includes('vacation')),
+        idx((h) => h.includes('training')),
+        idx((h) => h.includes('other')),
+      ].filter((i) => i >= 0),
+    ),
+  ];
   const expiration = idx((h) => h.includes('expiration'));
   if (classification < 0 || base < 0 || fringeCols.length === 0) return null;
   return { classification, base, fringeCols, expiration };

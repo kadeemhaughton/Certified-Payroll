@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
-import { requireUser } from '@/lib/auth/guards';
+import { requireRole } from '@/lib/auth/guards';
 
 // Set the per-client (optionally per-project) chart-of-accounts mapping used to
-// build and post the journal entry. RLS scopes writes to assigned clients.
+// build and post the journal entry. This routes money (which GL accounts the
+// certified JE hits), so it is gated to the onshore approver/admin, matching the
+// other money-affecting operations; RLS enforces the same server-side.
 export async function POST(req: Request) {
   const supabase = await createSupabaseServerClient();
-  const gate = await requireUser(supabase);
+  const gate = await requireRole(supabase, ['onshore_approver', 'admin']);
   if (!gate.ok) return gate.response;
 
   const body = (await req.json().catch(() => ({}))) as {
