@@ -365,7 +365,7 @@ input[type="number"]{width:56px;font:inherit;font-variant-numeric:tabular-nums;t
         <div class="sectiongap"></div>
         <div class="grid cols2">
           <div class="card">
-            <h3>Fringe credit calculator, AB 889 method</h3>
+            <h3>Fringe credit calculator, Labor Code 1773.1 (AB 889)</h3>
             <p class="help" style="margin-bottom:10px">Annual benefit cost divided by total hours worked on all projects that year. Recalculated annually; any shortfall against the required fringe is paid as cash in lieu.</p>
             <div class="btnrow" style="margin-bottom:10px">
               <label class="help">Annual benefit cost $<input type="number" id="fbCost" value="40000" step="500" style="width:86px"></label>
@@ -398,7 +398,7 @@ input[type="number"]{width:56px;font:inherit;font-variant-numeric:tabular-nums;t
         <div class="sectiongap"></div>
         <div class="card">
           <h3>Apprenticeship, Labor Code 1777.5</h3>
-          <p class="help" style="margin-bottom:12px">Contracts of $30,000 or more: DAS-140 notification, DAS-142 dispatch requests, training fund contributions, and at least one apprentice hour for every five journeyman hours.</p>
+          <p class="help" style="margin-bottom:12px">Contracts of $30,000 or more: DAS-140 notification, DAS-142 dispatch requests, training fund contributions, and at least one apprentice straight-time hour for every five journeyman straight-time hours, per craft (8 CCR 230.1).</p>
           <div class="tablewrap"><table><thead><tr><th>Project</th><th>DAS-140</th><th>DAS-142</th><th>Training fund</th><th style="min-width:210px">Ratio</th><th>Status</th></tr></thead>
             <tbody>
               <tr><td>Cedar Creek Elementary</td><td>Filed Sep 12</td><td>Filed Sep 19</td><td>Paid to CAC</td><td><div class="meter"><span style="width:100%"></span></div><span class="help">24 h : 42 h, minimum met</span></td><td><span class="chip ok">compliant</span></td></tr>
@@ -415,7 +415,7 @@ input[type="number"]{width:56px;font:inherit;font-variant-numeric:tabular-nums;t
             <tr><td>eCPR XML schema</td><td class="mono">v2 (v1 retires Jan 13, 2027)</td><td><span class="chip ok">migrated</span></td></tr>
           </tbody></table></div></div>
           <div class="card"><h3>The rules the engine enforces</h3>
-            <div class="vitem"><span class="vmark info">1</span><span>Daily overtime: over 8 hours at 1.5x base, over 12 at 2x. Weekly-only math is flagged, never silently accepted.</span></div>
+            <div class="vitem"><span class="vmark info">1</span><span>Daily overtime (Labor Code 1815): over 8 hours at 1.5x base; the determination's schedule sets the 2x-over-12, seventh-day and weekend premiums. Straight-time hours over 40 in a week are flagged for confirmation, never silently accepted.</span></div>
             <div class="vitem"><span class="vmark info">2</span><span>Fringe at straight value on every hour, overtime included; shortfalls become cash in lieu.</span></div>
             <div class="vitem"><span class="vmark info">3</span><span>Pay follows the task performed on site, not the job title; split days split the rate.</span></div>
             <div class="vitem"><span class="vmark info">4</span><span>Federal Davis-Bacon on federally funded work; the stricter of state and federal applies on each point.</span></div>
@@ -481,10 +481,10 @@ input[type="number"]{width:56px;font:inherit;font-variant-numeric:tabular-nums;t
           <div id="rwFlags"></div>
           <div class="subhead" style="margin-top:18px">Rules in force</div>
           <div class="tablewrap"><table><thead><tr><th>Rule the engine applies</th><th>Version</th><th>Effective</th><th>Source</th></tr></thead><tbody>
-            <tr><td>Daily overtime, 1.5x over 8 and 2x over 12</td><td class="mono">v2024.1</td><td class="help">Jan 1, 2024</td><td class="help">Labor Code 510, public works</td></tr>
-            <tr><td>Fringe credit, annualized cost over hours</td><td class="mono">v2022.ab889</td><td class="help">Jan 1, 2022</td><td class="help">AB 889</td></tr>
-            <tr><td>Apprentice ratio, 1 to 5</td><td class="mono">v2017.1</td><td class="help">Apr 1, 2017</td><td class="help">Labor Code 1777.5</td></tr>
-            <tr><td>Late-record penalty, $100 per worker per day</td><td class="mono">v2014.sb854</td><td class="help">Jun 20, 2014</td><td class="help">SB 854</td></tr>
+            <tr><td>Daily overtime, 1.5x over 8 and 2x over 12</td><td class="mono">v.lc1815</td><td class="help">per determination</td><td class="help">Labor Code 1815; determination OT schedule</td></tr>
+            <tr><td>Fringe credit, annualized cost over hours</td><td class="mono">v2026.ab889</td><td class="help">Jan 1, 2026</td><td class="help">Labor Code 1773.1 (AB 889, 2025)</td></tr>
+            <tr><td>Apprentice ratio, 1 to 5 (straight-time)</td><td class="mono">v.lc1777</td><td class="help">per craft</td><td class="help">Labor Code 1777.5; 8 CCR 230.1</td></tr>
+            <tr><td>Late-record penalty, $100 per worker per day</td><td class="mono">v.lc1776</td><td class="help">on request</td><td class="help">Labor Code 1776</td></tr>
             <tr><td>eCPR submission schema</td><td class="mono">v2</td><td class="help">in force</td><td class="help">DIR eCPR</td></tr>
           </tbody></table></div>
           <p class="help" style="margin-top:10px">A rule change is a new dated row here, not a code change, and the engine applies whichever version was in force for the pay period.</p>
@@ -658,7 +658,7 @@ function renderValidations(){
   const v=[];
   v.push(["ok",`Daily overtime applied on ${otDays} worker-day${otDays===1?"":"s"} over 8 hours${dtDays?`, double time on ${dtDays}`:""}.`]);
   v.push([delta>0?"info":"ok", delta>0?`Underpayment risk avoided: ${usd.format(delta)} this week versus weekly-only overtime.`:"Daily overtime rule verified; no difference against weekly-only this week."]);
-  v.push(["ok","Fringe at straight value on all hours, overtime included; AB 889 credits recalculated in January."]);
+  v.push(["ok","Fringe at straight value on all hours, overtime included; annualized fringe credits (Labor Code 1773.1) recalculated at least annually."]);
   v.push(["ok","Classifications match the determination for work performed; split days split the rate."]);
   v.push([appH>=minApp?"ok":"warn",`Apprentice ratio: ${fmtH(appH)} apprentice h against ${fmtH(jmH)} journeyman (minimum ${fmtH(minApp)}).`]);
   if(weekend>0) v.push(["warn","Weekend hours entered: confirm the Saturday or Sunday premium in this determination before certifying."]);
@@ -876,7 +876,7 @@ function aiAuditDraft(){
   const p=AP();
   return `<div class="calcrow"><div class="who">Draft response &#183; ${open.from}</div><div class="math" style="font-family:var(--font-ui)">
     <b>Request:</b> ${open.req} (${open.project}), due in ${open.due} days under Labor Code 1776.<br>
-    <b>Package assembled:</b> the certified payroll reports for the weeks requested, each with its Statement of Compliance, the fringe benefit backup (AB 889 annualized credit), and the DAS-140 and DAS-142 apprenticeship records.<br>
+    <b>Package assembled:</b> the certified payroll reports for the weeks requested, each with its Statement of Compliance, the fringe benefit backup (annualized credit, Labor Code 1773.1), and the DAS-140 and DAS-142 apprenticeship records.<br>
     <b>Cover note:</b> "Please find enclosed the certified payroll records responsive to your request for ${p.name}. Each report is certified under Labor Code 1776 and reflects prevailing wage, daily overtime, and fringe paid for the classifications of work performed. Supporting fringe and apprenticeship documentation is attached. Please advise if any further detail is required."</div>
     <div class="btnrow" style="margin-top:8px"><button class="btn sm secondary" id="auditCopy">Copy draft</button><span class="help">A human reviews and sends; nothing is transmitted automatically.</span></div></div>`;
 }
