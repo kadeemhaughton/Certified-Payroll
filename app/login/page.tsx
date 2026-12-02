@@ -1,11 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -17,13 +15,18 @@ export default function LoginPage() {
     setError(null);
     const supabase = createSupabaseBrowserClient();
     const { error } = await supabase.auth.signInWithPassword({ email, password });
-    setBusy(false);
     if (error) {
+      setBusy(false);
       setError(error.message);
       return;
     }
-    router.push('/payroll');
-    router.refresh();
+    // Hard navigation (not router.push/refresh) so the browser issues a fresh
+    // document request carrying the new auth cookies: the middleware refreshes
+    // the session and every server component (layout and each page) re-renders
+    // authenticated, and the App Router client cache starts clean. A soft
+    // client navigation left stale logged-out entries in that cache, which made
+    // every protected page bounce back to the sign-in form after login.
+    window.location.assign('/payroll');
   }
 
   return (

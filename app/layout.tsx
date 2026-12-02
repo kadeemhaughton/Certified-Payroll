@@ -9,6 +9,10 @@ export const metadata: Metadata = {
   description: 'Certified payroll and California public works compliance',
 };
 
+// The header reads the signed-in user from cookies, so the layout must render
+// per request. This keeps the header from showing a stale (cached) session.
+export const dynamic = 'force-dynamic';
+
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   let session: SessionUser | null = null;
   try {
