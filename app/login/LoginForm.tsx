@@ -1,7 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import { useState } from 'react';
 
 export function LoginForm() {
   const [email, setEmail] = useState('');
@@ -9,45 +8,32 @@ export function LoginForm() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Safety net for a client cache left over from before a deploy. If this form
-  // is ever shown while a real session already exists (for example an App Router
-  // cache entry that still holds the logged-out view of a protected route), leave
-  // for the app with a full navigation so the server re-renders authenticated.
-  // getUser() validates against the auth server, so a stale or revoked local
-  // session returns null and does NOT bounce, which rules out a redirect loop.
-  useEffect(() => {
-    let active = true;
-    const supabase = createSupabaseBrowserClient();
-    supabase.auth
-      .getUser()
-      .then(({ data }) => {
-        if (active && data.user) window.location.assign('/payroll');
-      })
-      .catch(() => {
-        /* no session: stay on the sign-in form */
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const supabase = createSupabaseBrowserClient();
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) {
+    let res: Response;
+    try {
+      res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+    } catch {
       setBusy(false);
-      setError(error.message);
+      setError('Network error. Please try again.');
       return;
     }
-    // Hard navigation (not router.push/refresh) so the browser issues a fresh
-    // document request carrying the new auth cookies: the middleware refreshes
-    // the session and every server component (layout and each page) re-renders
-    // authenticated, and the App Router client cache starts clean. A soft
-    // client navigation left stale logged-out entries in that cache, which made
-    // every protected page bounce back to the sign-in form after login.
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}) as { error?: string });
+      setBusy(false);
+      setError(data.error ?? 'Sign in failed. Check your email and password.');
+      return;
+    }
+    // The server set the session cookie on the response (an HTTP Set-Cookie the
+    // browser commits before this resolves), so a full-document navigation carries
+    // it and every server render is authenticated. A hard navigation (not
+    // router.push) also starts the App Router client cache clean.
     window.location.assign('/payroll');
   }
 
