@@ -1,33 +1,50 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 
-// Server-side sign-in. Signing in through the server client in a route handler
-// sets the session cookie with an HTTP Set-Cookie header on this response, which
-// the browser commits before the fetch resolves. That is reliable on iOS Safari,
-// where a cookie written client-side (document.cookie) and then immediately
-// followed by a navigation can be lost, leaving the session un-persisted so every
-// request after the first reports "not authenticated".
+// Server-side sign-in with progressive enhancement. The sign-in form posts here
+// natively, so it works even before (or without) client hydration: on a loaded
+// device the page's JavaScript can be slow to attach, and a native form submit
+// that the client never intercepts would otherwise do nothing. Signing in through
+// the server client sets the session cookie with an HTTP Set-Cookie header, which
+// the browser commits reliably (including on iOS Safari) before following the
+// redirect, so every request afterward is authenticated.
 export async function POST(req: Request) {
-  let body: { email?: unknown; password?: unknown };
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
+  const contentType = req.headers.get('content-type') ?? '';
+  const isForm =
+    contentType.includes('application/x-www-form-urlencoded') ||
+    contentType.includes('multipart/form-data');
+
+  let email = '';
+  let password = '';
+  if (isForm) {
+    const form = await req.formData();
+    email = String(form.get('email') ?? '').trim();
+    password = String(form.get('password') ?? '');
+  } else {
+    let body: { email?: unknown; password?: unknown } = {};
+    try {
+      body = await req.json();
+    } catch {
+      // handled by the empty-field check below
+    }
+    email = typeof body.email === 'string' ? body.email.trim() : '';
+    password = typeof body.password === 'string' ? body.password : '';
   }
 
-  const email = typeof body.email === 'string' ? body.email.trim() : '';
-  const password = typeof body.password === 'string' ? body.password : '';
-  if (!email || !password) {
-    return NextResponse.json({ error: 'Email and password are required.' }, { status: 400 });
-  }
+  // Native form posts are answered with a redirect (so the no-JS path works);
+  // JSON (fetch) posts are answered with JSON so the client can show inline errors.
+  const fail = (msg: string, status = 401) =>
+    isForm
+      ? NextResponse.redirect(new URL(`/login?error=${encodeURIComponent(msg)}`, req.url), 303)
+      : NextResponse.json({ error: msg }, { status });
+
+  if (!email || !password) return fail('Email and password are required.', 400);
 
   const supabase = await createSupabaseServerClient();
   const { error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 401 });
-  }
+  if (error) return fail(error.message);
 
-  // The session cookie was set on this response by the server client. The client
-  // then does a full-document navigation so every server render is authenticated.
-  return NextResponse.json({ ok: true });
+  return isForm
+    ? NextResponse.redirect(new URL('/payroll', req.url), 303)
+    : NextResponse.json({ ok: true });
 }

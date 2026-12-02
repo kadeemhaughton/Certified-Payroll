@@ -2,12 +2,15 @@
 
 import { useState } from 'react';
 
-export function LoginForm() {
+export function LoginForm({ initialError = null }: { initialError?: string | null }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [busy, setBusy] = useState(false);
 
+  // JS-enhanced path: intercept the submit for a nicer experience (inline errors,
+  // a busy state). If the page has not hydrated yet, this never runs and the form
+  // posts natively to /api/auth/login instead, which still signs in and redirects.
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -30,10 +33,8 @@ export function LoginForm() {
       setError(data.error ?? 'Sign in failed. Check your email and password.');
       return;
     }
-    // The server set the session cookie on the response (an HTTP Set-Cookie the
-    // browser commits before this resolves), so a full-document navigation carries
-    // it and every server render is authenticated. A hard navigation (not
-    // router.push) also starts the App Router client cache clean.
+    // The server set the session cookie on the response; a full-document
+    // navigation carries it so every server render is authenticated.
     window.location.assign('/payroll');
   }
 
@@ -42,11 +43,12 @@ export function LoginForm() {
       <div className="panel">
         <h1>Sign in</h1>
         <p className="sub">Plumbline certified payroll</p>
-        <form className="formcol" onSubmit={onSubmit}>
+        <form className="formcol" method="post" action="/api/auth/login" onSubmit={onSubmit}>
           <div className="field">
             <label htmlFor="email">Email</label>
             <input
               id="email"
+              name="email"
               type="email"
               autoComplete="username"
               value={email}
@@ -58,6 +60,7 @@ export function LoginForm() {
             <label htmlFor="password">Password</label>
             <input
               id="password"
+              name="password"
               type="password"
               autoComplete="current-password"
               value={password}
