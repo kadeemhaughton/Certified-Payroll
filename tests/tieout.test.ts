@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeEntry, computePayroll } from '@/lib/engine';
+import { computeEntry, computePayroll, validatePayroll } from '@/lib/engine';
 import { amountStringToCents } from '@/lib/money';
 import { buildLcpCsv, LCPTRACKER_COLUMNS } from '@/lib/integrations/lcptracker';
 import { buildEcprXml } from '@/lib/integrations/ecpr';
@@ -144,6 +144,39 @@ describe('Tie-out invariant 7: every CPR line is internally consistent to the ce
     expect(sumReg).toBe(c.totals.regPayCents);
     expect(sumOt).toBe(c.totals.otPayCents);
     expect(sumDt).toBe(c.totals.dtPayCents);
+  });
+});
+
+describe('Tie-out invariant 8: payrolls that trigger the compliance flags still tie out', () => {
+  // The compliance corrections changed only the validation flags and labels, not
+  // the pay math. This pins that: a six-day 48-hour week (raises the new
+  // weekly_overtime flag) plus an apprentice line still reconciles to the cent.
+  const inputs = [
+    { workerName: 'Six-day laborer', classification: 'Laborer, Group 1', base: 38, fringe: 24.5, days: [8, 8, 8, 8, 8, 8, 0], apprentice: false },
+    { workerName: 'Apprentice', classification: 'Apprentice Carpenter', base: 31.5, fringe: 30, days: [8, 8, 8, 0, 0, 0, 0], apprentice: true },
+  ];
+
+  it('raises the weekly_overtime review flag for this scenario', () => {
+    expect(validatePayroll(inputs).some((f) => f.code === 'weekly_overtime')).toBe(true);
+  });
+
+  it('CPR gross equals the sum of line grosses and an independent engine recompute, per line too', () => {
+    const c = computePayroll(inputs);
+    expect(c.lines.reduce((a, l) => a + l.grossCents, 0)).toBe(c.totals.grossCents);
+    const independent = inputs.reduce((a, l) => a + computeEntry(l.days, l.base, l.fringe).grossCents, 0);
+    expect(independent).toBe(c.totals.grossCents);
+    for (const l of c.lines) {
+      expect(l.basePayCents).toBe(l.regPayCents + l.otPayCents + l.dtPayCents);
+      expect(l.grossCents).toBe(l.basePayCents + l.fringePayCents);
+    }
+  });
+
+  it('the QuickBooks journal for this payroll still balances and ties to gross', () => {
+    const c = computePayroll(inputs);
+    const je = buildJournalEntry(c, DEMO_QBO_MAPPING, { docNumber: 'PR-RT' });
+    const { debitCents, creditCents } = journalEntryTotalsCents(je);
+    expect(debitCents).toBe(creditCents);
+    expect(debitCents).toBe(c.totals.grossCents);
   });
 });
 
