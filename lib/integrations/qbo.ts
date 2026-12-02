@@ -97,6 +97,18 @@ export function journalEntryTotalsCents(je: QboJournalEntryPayload): {
   return { debitCents, creditCents };
 }
 
+// Stable identifiers for idempotent posting. DocNumber is the human-readable key
+// and the cold-start reconciliation key (query QBO by DocNumber before creating a
+// duplicate). The Request-Id is stable per payroll so Intuit de-dupes retries of
+// the same claim.
+export function qboDocNumber(payrollNumber: number): string {
+  return `PR-${payrollNumber}`;
+}
+
+export function qboRequestId(payrollId: string): string {
+  return `plumbline-${payrollId}`;
+}
+
 // --- OAuth 2.0 and posting (network; requires Intuit env vars) ------------
 
 export const QBO_SCOPE = 'com.intuit.quickbooks.accounting';
