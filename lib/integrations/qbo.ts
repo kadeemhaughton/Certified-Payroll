@@ -186,25 +186,100 @@ export function refreshAccessToken(refreshToken: string): Promise<QboTokens> {
   return tokenRequest(new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken }));
 }
 
+// Pinned, env-overridable minor version so the posted schema is reproducible and
+// Intuit's deprecation calendar can be tracked without a code change.
+export function qboMinorVersion(): string {
+  return process.env.INTUIT_MINORVERSION || '75';
+}
+
+export function parseIntuitFault(bodyText: string): string {
+  try {
+    const json = JSON.parse(bodyText) as { Fault?: { Error?: Array<{ code?: string; Message?: string; Detail?: string }> } };
+    const errors = json?.Fault?.Error;
+    if (Array.isArray(errors) && errors.length > 0) {
+      return errors.map((e) => [e.code, e.Message, e.Detail].filter(Boolean).join(' ')).join('; ');
+    }
+  } catch {
+    // not JSON; fall through
+  }
+  return bodyText.slice(0, 500);
+}
+
+export class QboApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+    this.name = 'QboApiError';
+  }
+}
+
+export interface QboPostResult {
+  id?: string;
+  syncToken?: string;
+  raw: unknown;
+}
+
 export async function postJournalEntry(args: {
   realmId: string;
   accessToken: string;
   payload: QboJournalEntryPayload;
   env?: 'sandbox' | 'production';
-}): Promise<unknown> {
+  requestId?: string;
+}): Promise<QboPostResult> {
   const env = args.env ?? (process.env.INTUIT_ENV === 'production' ? 'production' : 'sandbox');
-  const url = `${qboApiBase(env)}/v3/company/${args.realmId}/journalentry?minorversion=73`;
+  const url = `${qboApiBase(env)}/v3/company/${args.realmId}/journalentry?minorversion=${qboMinorVersion()}`;
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${args.accessToken}`,
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (args.requestId) headers['Request-Id'] = args.requestId;
   const res = await fetch(url, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${args.accessToken}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
+    headers,
     body: JSON.stringify(args.payload),
+    signal: AbortSignal.timeout(30_000),
   });
+  const text = await res.text();
   if (!res.ok) {
-    throw new Error(`QuickBooks JournalEntry post failed: ${res.status} ${await res.text()}`);
+    throw new QboApiError(res.status, parseIntuitFault(text));
   }
-  return res.json();
+  const json = text ? (JSON.parse(text) as { JournalEntry?: { Id?: string; SyncToken?: string } }) : {};
+  return { id: json?.JournalEntry?.Id, syncToken: json?.JournalEntry?.SyncToken, raw: json };
+}
+
+// Cold-start reconciliation: find a JournalEntry already posted under this
+// DocNumber (PR-<n>) so a crash between Intuit's 200 and our DB write does not
+// cause a duplicate on retry.
+export async function queryJournalEntryByDocNumber(args: {
+  realmId: string;
+  accessToken: string;
+  docNumber: string;
+  env?: 'sandbox' | 'production';
+}): Promise<{ id: string; syncToken: string } | null> {
+  const env = args.env ?? (process.env.INTUIT_ENV === 'production' ? 'production' : 'sandbox');
+  const query = `select * from JournalEntry where DocNumber = '${args.docNumber.replace(/'/g, "''")}'`;
+  const url = `${qboApiBase(env)}/v3/company/${args.realmId}/query?query=${encodeURIComponent(query)}&minorversion=${qboMinorVersion()}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${args.accessToken}`, Accept: 'application/json' },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as { QueryResponse?: { JournalEntry?: Array<{ Id: string; SyncToken: string }> } };
+  const found = json?.QueryResponse?.JournalEntry?.[0];
+  return found ? { id: found.Id, syncToken: found.SyncToken } : null;
+}
+
+// Revoke a refresh token at Intuit (required by Intuit production review and for a
+// clean disconnect; deleting the local row alone leaves a live grant).
+export async function revokeQboToken(token: string): Promise<void> {
+  const cfg = getIntuitConfig();
+  const basic = Buffer.from(`${cfg.clientId}:${cfg.clientSecret}`).toString('base64');
+  await fetch('https://developer.api.intuit.com/v2/oauth2/tokens/revoke', {
+    method: 'POST',
+    headers: { Authorization: `Basic ${basic}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ token }),
+    signal: AbortSignal.timeout(15_000),
+  });
 }

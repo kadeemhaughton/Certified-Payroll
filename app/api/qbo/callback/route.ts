@@ -33,12 +33,18 @@ export async function GET(req: Request) {
 
   try {
     const tokens = await exchangeCodeForTokens(code);
+    const env = process.env.INTUIT_ENV === 'production' ? 'production' : 'sandbox';
     const { error } = await supabase.from('qbo_connections').upsert({
       firm_client_id: clientId,
       realm_id: realmId,
+      env,
       access_token_enc: encryptSecret(tokens.access_token),
       refresh_token_enc: encryptSecret(tokens.refresh_token),
       expires_at: new Date(Date.now() + tokens.expires_in * 1000).toISOString(),
+      refresh_expires_at: tokens.x_refresh_token_expires_in
+        ? new Date(Date.now() + tokens.x_refresh_token_expires_in * 1000).toISOString()
+        : null,
+      needs_reauth: false,
       updated_at: new Date().toISOString(),
     });
     if (error) return NextResponse.json({ error: error.message }, { status: 403 });

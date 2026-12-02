@@ -1,5 +1,6 @@
 {
   "crons": [
-    { "path": "/api/jobs/regulatory-watch", "schedule": "17 11 * * *" }
+    { "path": "/api/jobs/regulatory-watch", "schedule": "17 11 * * *" },
+    { "path": "/api/jobs/qbo-weekly-post", "schedule": "41 12 * * 1" }
   ]
 }
