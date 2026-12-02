@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Plumbline Certified Payroll</title>
+<!--
+  ============================================================================
+  PLUMBLINE, certified payroll and client accounting for California public works
+  Prototype build, front end only. All data below is sample data.
+
+  CERTIFIED PAYROLL & PUBLIC WORKS COMPLIANCE (the tracker's sole focus):
+    - DIR / California Labor Code / federal prevailing-wage adherence .. "Compliance", "Wage rates"
+    - Classifications, prevailing wage determinations, fringe ......... "Certified payroll", "Wage rates", "Compliance"
+    - Prepare / review / submit CPRs (LCPtracker file or DIR eCPR XML)  "Certified payroll" pipeline + export
+    - Audit & documentation requests (project teams, clients, DIR) .... "Compliance"
+    QuickBooks Online kept (job-costs the certified payroll) ......... "Integrations"
+
+  ARCHITECTURE NOTES FOR THE BACKEND BUILD (Claude Code):
+    DATA   -> the CLIENTS / RATES / AUDITS constants. Replace with API
+              calls (REST or Supabase). The shape is the contract.
+    ENGINE -> pure functions between ENGINE-START and ENGINE-END. They encode
+              the California rules and are unit-testable with no DOM.
+    RENDER -> per-view render functions driven by the active client/project,
+              plus a hash router (#dashboard, #payroll, ...).
+
+    QuickBooks Online: Intuit OAuth 2.0, tokens stored SERVER-SIDE, realmId per
+      client. Job costing = Customer (awarding body) -> sub-customer (project),
+      Class per cost dimension, weekly JournalEntry (Dr job wages / Dr job
+      fringe, Cr wages payable / Cr fringe payable), every line tagged to the
+      sub-customer and class. TimeActivity optional for hours. QuickBooks
+      Desktop is out of scope; the integration is QuickBooks Online only.
+    LCPtracker: CPRs are prepared, validated and submitted here; a prime approver
+      reviews before the agency/DIR sees them. No self-serve API: feed it via the
+      upload spreadsheet template, a preferred-provider connector, or LCPtracker's
+      Direct Payroll Interface. XML is the DIR eCPR output (v2), not LCP ingest.
+
+    Suggested backend: Supabase (Postgres + auth + RLS per firm client).
+    Routes: /api/clients /api/projects /api/payroll/:week /api/validate
+            /api/qbo/sync /api/lcp/submit /api/ecpr/export
+    Compliance basis: Form A-1-131 (CA) / WH-347 (federal); LC 1776 records;
+    LC 1777.5 apprentices; SB 854 registration. Rates here are illustrative.
+  ============================================================================
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:ital,wght@0,400;0,700;1,400&family=Archivo:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#f2f1ea; --sheet:#fbfaf5; --ink:#20261f; --ink-2:#5d655c; --rule:#d9d7c9;
+  --ledger:#1e5241; --ledger-deep:#143c2f; --ledger-tint:#e4ece5;
+  --brass:#8d6c1f; --brass-tint:#f3ead0;
+  --ok:#2c6e4a; --ok-tint:#e2ede4; --warn:#8a6210; --warn-tint:#f4ead0; --crit:#99392c; --crit-tint:#f2e0da;
+  --rail:234px; --font-ui:"Archivo",system-ui,"Segoe UI",sans-serif; --font-display:"Libre Caslon Text",Georgia,serif;
+  color-scheme:light;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:var(--font-ui);background:var(--paper);color:var(--ink);font-size:14.5px;line-height:1.5}
+h1,h2,h3{font-family:var(--font-display);font-weight:700;text-wrap:balance;line-height:1.2}
+h1{font-size:26px} h2{font-size:19px} h3{font-size:16px}
+a{color:var(--ledger)}
+button{font-family:var(--font-ui);cursor:pointer}
+:focus-visible{outline:2px solid var(--ledger);outline-offset:2px;border-radius:2px}
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.shell{display:flex;min-height:100%}
+.rail{width:var(--rail);flex:0 0 var(--rail);background:var(--ledger-deep);color:#e9efe8;display:flex;flex-direction:column;padding:22px 0 16px}
+.brand{display:flex;align-items:center;gap:10px;padding:0 20px 18px;border-bottom:1px solid rgba(255,255,255,.14)}
+.brand .name{font-family:var(--font-display);font-size:19px;letter-spacing:.3px}
+.brand .sub{font-size:11px;color:#b9c8ba;margin-top:1px}
+.nav{display:flex;flex-direction:column;margin-top:14px}
+.nav a{display:flex;align-items:center;gap:10px;color:#cfdacd;text-decoration:none;padding:9px 20px;font-size:14px;border-left:3px solid transparent}
+.nav a:hover{background:rgba(255,255,255,.06);color:#fff}
+.nav a.active{background:rgba(255,255,255,.09);color:#fff;border-left-color:var(--brass)}
+.nav .ic{width:17px;height:17px;flex:0 0 auto;opacity:.9}
+.rail .foot{margin-top:auto;padding:14px 20px 0;font-size:11px;color:#9eb0a0;line-height:1.5;border-top:1px solid rgba(255,255,255,.14)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{display:flex;align-items:center;gap:14px;padding:12px 32px;border-bottom:1px solid var(--rule);background:var(--sheet);flex-wrap:wrap}
+.topbar .crumb{font-size:13px;color:var(--ink-2)}
+.topbar .spacer{flex:1}
+.ptclock{font-size:12px;color:var(--ink-2);display:flex;align-items:center;gap:6px}
+.ptclock .dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+.ptclock .dot.off{background:var(--ink-2)}
+.clientsel{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
+select,input[type="text"]{font:inherit;color:var(--ink);background:#fff;border:1px solid var(--rule);border-radius:6px;padding:6px 10px}
+select:focus,input:focus{border-color:var(--ledger)}
+.proto{font-size:11px;font-weight:600;color:var(--brass);background:var(--brass-tint);border:1px solid #e3d5ab;border-radius:999px;padding:3px 10px}
+.content{padding:26px 32px 56px;max-width:1200px;width:100%;margin:0 auto}
+.view{display:none}
+.view.on{display:block}
+.pagehead h1{margin-bottom:4px}
+.pagehead p{color:var(--ink-2);font-size:13.5px;max-width:72ch}
+.sectiongap{height:24px}
+.subhead{font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--ink-2);margin:0 0 10px}
+
+.grid{display:grid;gap:16px}
+.cols4{grid-template-columns:repeat(4,1fr)}
+.cols3{grid-template-columns:repeat(3,1fr)}
+.cols2{grid-template-columns:repeat(2,1fr)}
+.card{background:var(--sheet);border:1px solid var(--rule);border-radius:8px;padding:16px 18px}
+.card h3{margin-bottom:10px}
+.kpi .label{font-size:12.5px;color:var(--ink-2)}
+.kpi .value{font-size:25px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:4px}
+.kpi .note{font-size:12px;color:var(--ink-2);margin-top:4px}
+.kpi.accent{border-left:3px solid var(--ledger)}
+.kpi.flag{border-left:3px solid var(--warn)}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{font-size:12px;font-weight:600;color:var(--ink-2);text-align:left;padding:8px 10px;border-bottom:1px solid var(--rule);white-space:nowrap}
+td{padding:9px 10px;border-bottom:1px solid var(--rule);vertical-align:middle}
+tr:last-child td{border-bottom:none}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.tablewrap{overflow-x:auto}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.chip::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.chip.ok{color:var(--ok);background:var(--ok-tint)} .chip.warn{color:var(--warn);background:var(--warn-tint)}
+.chip.crit{color:var(--crit);background:var(--crit-tint)} .chip.neutral{color:var(--ink-2);background:#e7e6dc}
+.chip.brass{color:var(--brass);background:var(--brass-tint)}
+.btn{border:1px solid var(--ledger);background:var(--ledger);color:#fff;border-radius:7px;padding:9px 16px;font-size:13.5px;font-weight:600}
+.btn:hover{background:var(--ledger-deep)}
+.btn.sm{padding:6px 12px;font-size:12.5px}
+.btn.secondary{background:transparent;color:var(--ledger)}
+.btn.secondary:hover{background:var(--ledger-tint)}
+.btn.brass{background:var(--brass);border-color:var(--brass)}
+.btn.brass:hover{background:#75591a}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btnrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.help{font-size:12px;color:var(--ink-2)}
+input[type="number"]{width:56px;font:inherit;font-variant-numeric:tabular-nums;text-align:right;padding:5px 6px;border:1px solid var(--rule);border-radius:5px;background:#fff;color:var(--ink)}
+.meter{height:8px;border-radius:999px;background:#e4e2d6;overflow:hidden}
+.meter>span{display:block;height:100%;border-radius:999px;background:var(--ok)}
+.meter.warn>span{background:var(--warn)}
+.list{display:flex;flex-direction:column;gap:9px}
+.list .row{display:flex;gap:10px;align-items:flex-start;font-size:13.5px}
+.list .row .when{flex:0 0 92px;color:var(--ink-2);font-size:12.5px;font-variant-numeric:tabular-nums;padding-top:1px}
+.vitem{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--rule);font-size:13.5px}
+.vitem:last-child{border-bottom:none}
+.vmark{flex:0 0 20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff;margin-top:1px}
+.vmark.ok{background:var(--ok)} .vmark.warn{background:var(--warn)} .vmark.info{background:var(--ledger)}
+.toast{position:fixed;bottom:22px;right:22px;background:var(--ink);color:#f4f3ea;padding:12px 18px;border-radius:8px;font-size:13.5px;box-shadow:0 8px 24px rgba(20,30,20,.25);opacity:0;transform:translateY(8px);transition:all .25s;z-index:50;max-width:340px}
+.toast.show{opacity:1;transform:none}
+.addform{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px;padding-top:14px;border-top:1px dashed var(--rule)}
+.addform .fld{display:flex;flex-direction:column;gap:3px}
+.addform .fld span{font-size:11px;color:var(--ink-2)}
+.badge{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:5px;background:#e7e6dc;color:var(--ink-2)}
+.badge.on{background:var(--ok-tint);color:var(--ok)}
+.tick{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--rule);font-size:13.5px;cursor:pointer}
+.tick:last-child{border-bottom:none}
+.tick .box{flex:0 0 18px;height:18px;border:1.5px solid var(--rule);border-radius:4px;display:flex;align-items:center;justify-content:center;background:#fff;font-size:12px;color:#fff}
+.tick.done .box{background:var(--ok);border-color:var(--ok)}
+.tick.done span{color:var(--ink-2);text-decoration:line-through}
+
+/* submission pipeline */
+.stepper{display:flex;align-items:center;flex-wrap:wrap;gap:6px 4px;margin:4px 0 2px}
+.step{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-2)}
+.step .dot{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--rule);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;background:#fff;color:var(--ink-2)}
+.step.done .dot{background:var(--ok);border-color:var(--ok);color:#fff}
+.step.active .dot{border-color:var(--ledger);color:var(--ledger)}
+.stepbar{width:34px;height:1.5px;background:var(--rule)}
+.stepbar.done{background:var(--ok)}
+
+/* offshore/onshore flow */
+.flow{display:flex;gap:0;align-items:stretch;flex-wrap:wrap}
+.flow .node{flex:1 1 180px;background:#fff;border:1px solid var(--rule);border-radius:8px;padding:14px}
+.flow .node h3{font-size:14px;margin-bottom:4px}
+.flow .node p{font-size:12.5px;color:var(--ink-2)}
+.flow .arrow{display:flex;align-items:center;justify-content:center;color:var(--brass);font-size:22px;padding:4px 8px}
+
+/* the CPR document showpiece */
+.cprdoc{background:#fffef9;border:1px solid #d6d2bd;border-radius:4px;box-shadow:0 1px 2px rgba(40,44,36,.08),0 12px 32px rgba(40,44,36,.10);padding:34px 38px;position:relative;margin-top:16px}
+.cprdoc .dochead{display:flex;justify-content:space-between;gap:20px;border-bottom:2px solid var(--ink);padding-bottom:14px;flex-wrap:wrap}
+.cprdoc .dochead h3{font-size:20px}
+.cprdoc .dochead .basis{font-size:12px;color:var(--ink-2);margin-top:4px}
+.cprdoc .docmeta{display:grid;grid-template-columns:repeat(4,minmax(130px,1fr));gap:10px 22px;padding:14px 0;border-bottom:1px solid var(--rule);font-size:12.5px}
+.cprdoc .docmeta b{display:block;font-weight:600;color:var(--ink-2);font-size:11.5px;margin-bottom:2px}
+.cprdoc table{font-size:12.5px}
+.cprdoc th{border-bottom:1.5px solid var(--ink);color:var(--ink)}
+.cprdoc td{border-bottom:1px solid #e6e3d2;padding:7px 8px}
+.statement{margin-top:20px;border:1px solid var(--rule);border-radius:4px;padding:16px 18px;background:#fbfaf2}
+.statement h3{font-size:15px;margin-bottom:8px}
+.statement p{font-size:12.8px;color:#3a4038;max-width:88ch}
+.sigline{display:flex;gap:40px;margin-top:22px;flex-wrap:wrap}
+.sigline .slot{flex:1;min-width:200px}
+.sigline .line{border-bottom:1px solid var(--ink);height:26px;font-family:var(--font-display);font-style:italic;padding-top:2px}
+.sigline .cap{font-size:11.5px;color:var(--ink-2);margin-top:4px}
+.seal{position:absolute;top:26px;right:34px;width:112px;height:112px;transform:rotate(-12deg);display:none}
+.cprdoc.certified .seal{display:block;animation:stamp .3s ease-out}
+@keyframes stamp{from{transform:rotate(-12deg) scale(1.4);opacity:0}to{transform:rotate(-12deg) scale(1);opacity:1}}
+.je .indent{padding-left:34px}
+.calc{margin-top:16px;border:1px solid var(--rule);border-radius:4px;background:#fbfaf2}
+.calc summary{cursor:pointer;padding:12px 16px;font-weight:600;font-size:13px;color:var(--ledger);list-style:none}
+.calc summary::-webkit-details-marker{display:none}
+.calc summary::before{content:"\25B8  ";color:var(--brass)}
+.calc[open] summary::before{content:"\25BE  "}
+.calc .body{padding:0 16px 10px}
+.calcrow{padding:11px 0;border-top:1px solid var(--rule)}
+.calcrow .who{font-weight:600;font-size:13px;margin-bottom:5px}
+.calcrow .math{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;color:#3a4038;line-height:1.75}
+.calcrow .math .op{color:var(--ink-2)}
+.calcrow .math .tot{color:var(--ink);font-weight:600}
+.exportpre{margin-top:12px;background:#1b211a;color:#e9efe8;border-radius:6px;padding:14px 16px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.55;overflow:auto;white-space:pre;max-height:340px}
+
+@media (max-width:900px){
+  .shell{flex-direction:column}
+  .rail{width:100%;flex:none;flex-direction:row;align-items:center;padding:10px 12px;gap:4px;overflow-x:auto}
+  .brand{border-bottom:none;padding:0 10px 0 4px} .brand .sub{display:none}
+  .nav{flex-direction:row;margin-top:0}
+  .nav a{padding:8px 12px;border-left:none;border-bottom:3px solid transparent;white-space:nowrap}
+  .nav a.active{border-left:none;border-bottom-color:var(--brass)}
+  .rail .foot{display:none}
+  .content{padding:18px 16px 48px}
+  .topbar{padding:10px 16px}
+  .cols4,.cols3,.cols2{grid-template-columns:1fr 1fr}
+  .cprdoc{padding:22px 18px} .cprdoc .docmeta{grid-template-columns:1fr 1fr}
+  .seal{width:84px;height:84px;top:14px;right:14px}
+  .flow .arrow{transform:rotate(90deg)}
+}
+@media (max-width:540px){ .cols4,.cols3,.cols2{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand">
+      <svg width="26" height="30" viewBox="0 0 26 30" aria-hidden="true">
+        <line x1="13" y1="1" x2="13" y2="15" stroke="#cfae53" stroke-width="2"/>
+        <path d="M13 15 L20 21 L13 29 L6 21 Z" fill="#cfae53"/>
+        <line x1="4" y1="1" x2="22" y2="1" stroke="#cfae53" stroke-width="2"/>
+      </svg>
+      <div><div class="name">Plumbline</div><div class="sub">Certified payroll &amp; client accounting</div></div>
+    </div>
+    <nav class="nav" id="nav">
+      <a href="#dashboard" data-view="dashboard"><svg class="ic" viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="1" width="6" height="6" rx="1"/><rect x="9" y="1" width="6" height="6" rx="1"/><rect x="1" y="9" width="6" height="6" rx="1"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>Dashboard</a>
+      <a href="#payroll" data-view="payroll"><svg class="ic" viewBox="0 0 16 16" fill="currentColor"><path d="M2 1h12v14H2z" opacity=".25"/><path d="M4 4h8v1.5H4zM4 7h8v1.5H4zM4 10h5v1.5H4z"/></svg>Certified payroll</a>
+      <a href="#compliance" data-view="compliance"><svg class="ic" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1l6 2v4c0 4-2.6 6.9-6 8-3.4-1.1-6-4-6-8V3z" opacity=".3"/><path d="M7.2 10.2L4.8 7.8l1-1 1.4 1.4 3-3 1 1z"/></svg>Compliance</a>
+      <a href="#integrations" data-view="integrations"><svg class="ic" viewBox="0 0 16 16" fill="currentColor"><circle cx="4.5" cy="4.5" r="3" opacity=".4"/><circle cx="11.5" cy="11.5" r="3" opacity=".4"/><path d="M6 6l4 4" stroke="currentColor" stroke-width="1.5"/></svg>Integrations</a>
+      <a href="#rates" data-view="rates"><svg class="ic" viewBox="0 0 16 16" fill="currentColor"><path d="M2 14V2h1.5v10.5H14V14z"/><path d="M5 10l2.5-3 2 1.5L13 4.5V8h1.5V2H9v1.5h2.6L9.2 6.3l-2-1.5L4 8.8z" opacity=".7"/></svg>Wage rates</a>
+    </nav>
+    <div class="foot">Prototype for demonstration. Sample data only; wage figures are illustrative, not live DIR determinations.</div>
+  </aside>
+
+  <div class="main">
+    <div class="topbar">
+      <span class="crumb" id="crumb">Dashboard</span>
+      <span class="spacer"></span>
+      <span class="ptclock" id="ptclock" title="You work aligned to U.S. Pacific business hours"><span class="dot" id="ptdot"></span><span id="pttime">--:--</span></span>
+      <label class="clientsel">Client
+        <select id="clientSel" aria-label="Select firm client"></select>
+      </label>
+      <span class="proto">Prototype</span>
+    </div>
+
+    <div class="content">
+
+      <!-- DASHBOARD -->
+      <section class="view" id="view-dashboard">
+        <div class="pagehead"><h1 id="dashTitle">Dashboard</h1><p id="dashSub"></p></div>
+        <div class="sectiongap"></div>
+        <div class="grid cols4" id="kpis"></div>
+        <div class="sectiongap"></div>
+        <div class="grid cols2">
+          <div class="card"><h3>Active public works projects</h3><div class="tablewrap"><table><thead><tr><th>Project</th><th>Awarding body</th><th>County</th><th>Status</th></tr></thead><tbody id="projRows"></tbody></table></div></div>
+          <div class="card"><h3>Filing calendar</h3><div class="list" id="calRows"></div></div>
+        </div>
+        <div class="sectiongap"></div>
+        <div class="card"><h3>Why this exists</h3><p style="max-width:86ch;color:var(--ink-2);font-size:13.5px">A missed certified payroll runs $100 per worker per day. An underpaid prevailing wage runs up to $200 per worker per day plus back wages and interest, and the state can withhold the client's contract payments before a hearing. Plumbline applies the California rules before anything is certified, so errors are caught at the desk, not in an audit.</p></div>
+      </section>
+
+      <!-- CERTIFIED PAYROLL -->
+      <section class="view" id="view-payroll">
+        <div class="pagehead"><h1>Certified payroll</h1><p>Enter daily hours; the engine applies California daily overtime, fringe at straight value on every hour, and classification rates, then routes the report through LCPtracker to DIR eCPR.</p></div>
+        <div class="sectiongap"></div>
+        <div class="card">
+          <div class="btnrow"><h3 style="margin:0">Import a timesheet</h3><span class="chip brass">AI-assisted</span><span class="spacer" style="flex:1"></span><input type="file" id="tsFile" accept=".pdf,.csv,image/*" aria-label="Timesheet file"><button class="btn sm" id="tsBtn">Extract &amp; normalize</button></div>
+          <p class="help" style="margin-top:8px">Drop a PDF, a photo of a sign-in sheet, or any payroll export. A vision model reads it and maps the hours to this week's schema for your review before anything is added. The prototype simulates the extraction; production runs it server-side.</p>
+          <div id="tsPreview" style="display:none;margin-top:12px"></div>
+        </div>
+        <div class="sectiongap"></div>
+        <div class="card">
+          <div class="btnrow" style="margin-bottom:12px">
+            <label class="help">Project&nbsp;<select id="projSel"></select></label>
+            <label class="help">Week ending&nbsp;<input type="text" value="Sun, Nov 29 2026" size="14" readonly aria-label="Week ending"></label>
+            <span class="spacer" style="flex:1"></span>
+            <span class="chip neutral" id="payrollNo">Payroll no. 14</span>
+          </div>
+          <div class="tablewrap">
+          <table id="hoursTable">
+            <thead><tr><th>Worker</th><th>Classification</th><th class="num">Mon</th><th class="num">Tue</th><th class="num">Wed</th><th class="num">Thu</th><th class="num">Fri</th><th class="num">Sat</th><th class="num">Sun</th><th class="num">S / OT / DT</th><th class="num">Base pay</th><th class="num">Fringe</th><th class="num">Gross</th></tr></thead>
+            <tbody id="hoursBody"></tbody>
+            <tfoot><tr><td colspan="2"><b>Week totals</b></td><td colspan="7" class="num help" id="totHours"></td><td class="num" id="totSplit"></td><td class="num" id="totBase"></td><td class="num" id="totFringe"></td><td class="num"><b id="totGross"></b></td></tr></tfoot>
+          </table>
+          </div>
+          <div class="addform">
+            <div class="fld"><span>Add worker, name</span><input type="text" id="awName" placeholder="e.g. L. Barrett" size="16"></div>
+            <div class="fld"><span>Describe the work (AI)</span><input type="text" id="awTask" placeholder="e.g. pulling wire, setting outlets" size="22"></div>
+            <button class="btn sm secondary" id="awSuggest">Suggest classification</button>
+            <div class="fld"><span>Classification</span><select id="awCls"></select></div>
+            <button class="btn sm" id="awBtn">Add worker</button>
+            <span class="spacer" style="flex:1"></span>
+            <div class="fld"><span>Add project, name</span><input type="text" id="apName" placeholder="e.g. Oakmont Library HVAC" size="20"></div>
+            <button class="btn sm secondary" id="apBtn">Add project</button>
+          </div>
+          <p class="help" style="margin-top:10px">Overtime multiplies the base rate only; fringe stays at straight value on all hours. Saturday, Sunday and holiday premiums vary by determination and are configured per project in the full build.</p>
+        </div>
+
+        <div class="sectiongap"></div>
+        <div class="grid cols2">
+          <div class="card"><div class="btnrow" style="margin-bottom:10px"><h3 style="margin:0">Validation, run before anything is certified</h3><span class="spacer" style="flex:1"></span><button class="btn sm secondary" id="explainBtn">Explain the flags (AI)</button></div><div id="validations"></div><div id="explainOut" style="display:none;margin-top:12px"></div></div>
+          <div class="card"><h3>Rates applied this week</h3><div class="tablewrap"><table><thead><tr><th>Classification</th><th class="num">Base</th><th class="num">Fringe</th><th class="num">Total</th></tr></thead><tbody id="rateRows"></tbody></table></div><p class="help" style="margin-top:8px">Rates locked to the determination in effect on the bid advertisement date.</p></div>
+        </div>
+
+        <div class="sectiongap"></div>
+        <div class="card">
+          <h3>Submission pipeline</h3>
+          <div class="stepper" id="stepper"></div>
+          <div class="btnrow" style="margin-top:14px">
+            <button class="btn brass" id="certifyBtn">Certify report</button>
+            <button class="btn" id="lcpBtn" disabled>Send to LCPtracker review</button>
+            <button class="btn" id="ecprBtn" disabled>Submit to DIR eCPR</button>
+            <button class="btn secondary" id="wh347Btn" disabled>Export WH-347 (federal)</button>
+            <span class="help" id="certStatus">Not yet certified.</span>
+          </div>
+        </div>
+
+        <div class="sectiongap"></div>
+        <div class="card">
+          <h3>Export for filing</h3>
+          <p class="help" style="margin-bottom:10px">The same two paths real systems use: a spreadsheet mapped to LCPtracker's upload template (what Foundation, Viewpoint and the QuickBooks upload all produce), and the XML the California DIR accepts directly. Prepare once, file into whatever the project uses.</p>
+          <div class="btnrow">
+            <button class="btn" id="expLcp">LCPtracker upload file (.csv)</button>
+            <button class="btn secondary" id="expXml">DIR eCPR (.xml)</button>
+            <button class="btn secondary" id="expCopy" style="display:none">Copy</button>
+            <span class="help" id="expNote"></span>
+          </div>
+          <pre class="exportpre" id="exportOut" style="display:none"></pre>
+        </div>
+
+        <div class="cprdoc" id="cprdoc">
+          <svg class="seal" viewBox="0 0 120 120" aria-hidden="true">
+            <circle cx="60" cy="60" r="56" fill="none" stroke="#8d6c1f" stroke-width="3"/>
+            <circle cx="60" cy="60" r="44" fill="none" stroke="#8d6c1f" stroke-width="1.5"/>
+            <path id="sealArc" d="M 60 60 m -36 0 a 36 36 0 1 1 72 0 a 36 36 0 1 1 -72 0" fill="none"/>
+            <text font-size="11.5" fill="#8d6c1f" font-family="Archivo,sans-serif" font-weight="700" letter-spacing="2.5"><textPath href="#sealArc">CERTIFIED &#183; PLUMBLINE &#183; CALIFORNIA PUBLIC WORKS &#183;</textPath></text>
+            <text x="60" y="66" text-anchor="middle" font-size="22" fill="#8d6c1f" font-family="Libre Caslon Text,serif" font-weight="700">A-1</text>
+          </svg>
+          <div class="dochead"><div><h3>Certified Payroll Report</h3><div class="basis">Prepared on the basis of DIR Form A-1-131 with Statement of Compliance, Labor Code section 1776</div></div></div>
+          <div class="docmeta" id="docmeta"></div>
+          <div class="tablewrap" style="margin-top:10px"><table>
+            <thead><tr><th>Name</th><th>Classification</th><th class="num">Reg h</th><th class="num">OT h</th><th class="num">DT h</th><th class="num">Base rate</th><th class="num">OT rate</th><th class="num">Reg pay</th><th class="num">OT pay</th><th class="num">DT pay</th><th class="num">Fringe</th><th class="num">Gross earned</th></tr></thead>
+            <tbody id="cprBody"></tbody>
+            <tfoot><tr><td colspan="2">Total, this payroll</td><td class="num" id="cprRegH"></td><td class="num" id="cprOtH"></td><td class="num" id="cprDtH"></td><td></td><td></td><td class="num" id="cprRegPay"></td><td class="num" id="cprOtPay"></td><td class="num" id="cprDtPay"></td><td class="num" id="cprFringe"></td><td class="num" id="cprGross"></td></tr></tfoot>
+          </table></div>
+          <details class="calc"><summary>Show how each gross was calculated</summary><div class="body" id="calcDetail"></div></details>
+          <div class="statement">
+            <h3>Statement of Compliance</h3>
+            <p>I certify under penalty of perjury that the above payroll is true and correct; that each worker named has been paid not less than the applicable prevailing rate of per diem wages, including employer payments for fringe benefits or their cash equivalent, for the classification of work actually performed; that overtime has been computed at the daily rates required for public works; and that apprentices named are registered in approved programs under Labor Code section 1777.5.</p>
+            <div class="sigline"><div class="slot"><div class="line" id="sigName"></div><div class="cap">Signature of contractor or agent</div></div><div class="slot"><div class="line" id="sigDate"></div><div class="cap">Date certified</div></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- COMPLIANCE -->
+      <section class="view" id="view-compliance">
+        <div class="pagehead"><h1>Compliance</h1><p>California DIR rules, the California Labor Code, and federal prevailing wage law (Davis-Bacon), built in as working controls rather than a manual on a shelf.</p></div>
+        <div class="sectiongap"></div>
+        <div class="grid cols2">
+          <div class="card">
+            <h3>Fringe credit calculator, AB 889 method</h3>
+            <p class="help" style="margin-bottom:10px">Annual benefit cost divided by total hours worked on all projects that year. Recalculated annually; any shortfall against the required fringe is paid as cash in lieu.</p>
+            <div class="btnrow" style="margin-bottom:10px">
+              <label class="help">Annual benefit cost $<input type="number" id="fbCost" value="40000" step="500" style="width:86px"></label>
+              <label class="help">Hours <input type="number" id="fbHours" value="2000" step="10" style="width:72px"></label>
+              <label class="help">Required fringe $<input type="number" id="fbReq" value="30" step="0.5" style="width:62px"></label>
+            </div>
+            <div id="fbOut" style="font-size:14px"></div>
+          </div>
+          <div class="card">
+            <h3>Penalty exposure</h3>
+            <p class="help" style="margin-bottom:10px">What a filing failure would cost before back wages and interest. Late or missing records run $100 per worker per day; prevailing wage failures up to $200 per worker per day.</p>
+            <div class="btnrow" style="margin-bottom:10px"><label class="help">Workers <input type="number" id="pxWorkers" value="5" style="width:58px"></label><label class="help">Days late <input type="number" id="pxDays" value="10" style="width:58px"></label></div>
+            <div id="pxOut" style="font-size:14px"></div>
+          </div>
+        </div>
+        <div class="sectiongap"></div>
+        <div class="card">
+          <h3>Audit &amp; documentation requests</h3>
+          <p class="help" style="margin-bottom:10px">Interface with project teams, clients, and regulatory bodies. Records are due within 10 days of a written request under Labor Code 1776.</p>
+          <div class="tablewrap"><table><thead><tr><th>From</th><th>Request</th><th>Project</th><th>Due</th><th>Status</th></tr></thead><tbody id="auditRows"></tbody></table></div>
+          <div class="addform">
+            <div class="fld"><span>From</span><input type="text" id="arFrom" placeholder="e.g. DIR Labor Commissioner" size="20"></div>
+            <div class="fld"><span>Request</span><input type="text" id="arReq" placeholder="e.g. CPRs weeks 1-6" size="20"></div>
+            <div class="fld"><span>Due in (days)</span><input type="number" id="arDue" value="10" style="width:64px"></div>
+            <button class="btn sm" id="arBtn">Log request</button>
+          </div>
+          <div class="btnrow" style="margin-top:12px"><button class="btn sm secondary" id="auditDraft">Draft response package (AI)</button><span class="help">Assembles the CPRs, fringe backup and DAS forms, and drafts the cover note for the oldest open request.</span></div>
+          <div id="auditOut" style="display:none;margin-top:12px"></div>
+        </div>
+        <div class="sectiongap"></div>
+        <div class="card">
+          <h3>Apprenticeship, Labor Code 1777.5</h3>
+          <p class="help" style="margin-bottom:12px">Contracts of $30,000 or more: DAS-140 notification, DAS-142 dispatch requests, training fund contributions, and at least one apprentice hour for every five journeyman hours.</p>
+          <div class="tablewrap"><table><thead><tr><th>Project</th><th>DAS-140</th><th>DAS-142</th><th>Training fund</th><th style="min-width:210px">Ratio</th><th>Status</th></tr></thead>
+            <tbody>
+              <tr><td>Cedar Creek Elementary</td><td>Filed Sep 12</td><td>Filed Sep 19</td><td>Paid to CAC</td><td><div class="meter"><span style="width:100%"></span></div><span class="help">24 h : 42 h, minimum met</span></td><td><span class="chip ok">compliant</span></td></tr>
+              <tr><td>Riverbend WTP</td><td>Filed Aug 02</td><td>Filed Aug 09</td><td>Paid to committee</td><td><div class="meter warn"><span style="width:58%"></span></div><span class="help">14 h : 120 h, short 10 h</span></td><td><span class="chip warn">request dispatch</span></td></tr>
+            </tbody>
+          </table></div>
+        </div>
+        <div class="sectiongap"></div>
+        <div class="grid cols2">
+          <div class="card"><h3>Registrations &amp; records</h3><div class="tablewrap"><table><tbody>
+            <tr><td>DIR contractor registration</td><td class="mono" id="regPwcr">PWCR</td><td><span class="chip ok">renews Jun 30</span></td></tr>
+            <tr><td>eCPR filing cadence</td><td>Weekly, per contract</td><td><span class="chip ok">on time</span></td></tr>
+            <tr><td>Records on request, LC 1776</td><td>10-day deadline</td><td><span class="chip ok">archive ready</span></td></tr>
+            <tr><td>eCPR XML schema</td><td class="mono">v2 (v1 retires Jan 13, 2027)</td><td><span class="chip ok">migrated</span></td></tr>
+          </tbody></table></div></div>
+          <div class="card"><h3>The rules the engine enforces</h3>
+            <div class="vitem"><span class="vmark info">1</span><span>Daily overtime: over 8 hours at 1.5x base, over 12 at 2x. Weekly-only math is flagged, never silently accepted.</span></div>
+            <div class="vitem"><span class="vmark info">2</span><span>Fringe at straight value on every hour, overtime included; shortfalls become cash in lieu.</span></div>
+            <div class="vitem"><span class="vmark info">3</span><span>Pay follows the task performed on site, not the job title; split days split the rate.</span></div>
+            <div class="vitem"><span class="vmark info">4</span><span>Federal Davis-Bacon on federally funded work; the stricter of state and federal applies on each point.</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- INTEGRATIONS -->
+      <section class="view" id="view-integrations">
+        <div class="pagehead"><h1>Integrations</h1><p>Certified payroll posts to QuickBooks Online as job-costed journal entries, so the books and the compliance reports always agree. The LCPtracker upload file and DIR eCPR XML are produced on the Certified payroll screen.</p></div>
+        <div class="sectiongap"></div>
+        <div class="grid">
+          <div class="card">
+            <h3>QuickBooks Online</h3>
+            <p class="help" style="margin-bottom:12px">QuickBooks Online via Intuit OAuth 2.0. Job costing maps each project to a sub-customer with a class on every line.</p>
+            <div id="qboDisconnected"><button class="btn" id="qboConnect">Connect QuickBooks Online</button></div>
+            <div id="qboConnected" style="display:none">
+              <div class="vitem"><span class="vmark ok">&#10003;</span><span>QuickBooks Online connected, <span class="mono">realmId 9341453887231025</span>.</span></div>
+              <div class="vitem"><span class="vmark ok">&#10003;</span><span>Weekly payroll posts as a balanced journal entry per project.</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="sectiongap"></div>
+        <div class="card">
+          <h3>Account mapping</h3>
+          <div class="tablewrap"><table><thead><tr><th>Plumbline item</th><th>QuickBooks target</th></tr></thead><tbody>
+            <tr><td>Prevailing wages, base</td><td class="mono">5110 Job labor, wages</td></tr>
+            <tr><td>Fringe benefits earned</td><td class="mono">5120 Job labor, fringe</td></tr>
+            <tr><td>Wages payable</td><td class="mono">2110 Payroll liabilities</td></tr>
+            <tr><td>Fringe payable / cash in lieu</td><td class="mono">2140 Fringe benefits payable</td></tr>
+            <tr><td>Project</td><td class="mono" id="mapJob">Customer &#8250; sub-customer</td></tr>
+            <tr><td>Cost dimension</td><td class="mono">Class: Public Works</td></tr>
+          </tbody></table></div>
+        </div>
+        <div class="sectiongap"></div>
+        <div class="card">
+          <h3>Journal entry preview, week ending Nov 29</h3>
+          <p class="help" style="margin-bottom:10px">Built live from the certified payroll figures for the selected project. Every line carries the sub-customer and class, so QuickBooks job cost reports match the certified reports to the penny.</p>
+          <div class="tablewrap"><table class="je"><thead><tr><th>Account</th><th>Memo</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody id="jeBody"></tbody></table></div>
+          <div class="btnrow" style="margin-top:12px"><button class="btn" id="jePost">Post to QuickBooks Online</button><span class="help">Posts through the QuickBooks Online Accounting API in the full build.</span></div>
+        </div>
+      </section>
+
+      <!-- RATES -->
+      <section class="view" id="view-rates">
+        <div class="pagehead"><h1>Wage rates</h1><p>General determinations are issued February 22 and August 22 and lock to the bid advertisement date. A double asterisk means a predetermined increase applies mid-project and goes on the calendar at project start.</p></div>
+        <div class="sectiongap"></div>
+        <div class="card"><div class="tablewrap"><table><thead><tr><th>Craft / classification</th><th>Determination</th><th>County</th><th class="num">Base</th><th class="num">Fringe</th><th class="num">Total</th><th>Expiration</th></tr></thead><tbody id="detRows"></tbody></table></div><p class="help" style="margin-top:10px">Illustrative figures. The full build pulls live determinations and watches the asterisks.</p></div>
+        <div class="sectiongap"></div>
+        <div class="card">
+          <div class="btnrow" style="margin-bottom:6px"><h3 style="margin:0">Regulatory watch</h3><span class="spacer" style="flex:1"></span><button class="btn sm secondary" id="rwParse">Parse a determination (AI)</button><button class="btn sm" id="rwCheck">Run compliance check</button></div>
+          <p class="help" style="margin-bottom:14px">The system watches each source below on a schedule, compares it to the rate and rule in force, and raises a flag the moment something differs. Nothing is hardcoded: every rule carries an effective date, so a change re-validates open payrolls automatically.</p>
+          <div id="rwParseOut" style="display:none;margin-bottom:14px"></div>
+          <div class="subhead">Monitored sources</div>
+          <div class="tablewrap"><table><tbody>
+            <tr><td>DIR general wage determinations</td><td class="help">issued Feb 22 &amp; Aug 22</td><td><span class="chip ok">watched</span></td></tr>
+            <tr><td>Predetermined increases (double asterisk)</td><td class="help">per determination</td><td><span class="chip ok">calendared</span></td></tr>
+            <tr><td>Federal Davis-Bacon (SAM.gov)</td><td class="help">as published</td><td><span class="chip ok">watched</span></td></tr>
+            <tr><td>DIR eCPR schema</td><td class="help">v1 retires Jan 13, 2027</td><td><span class="chip warn">v2 in use</span></td></tr>
+            <tr><td>California Labor Code / new legislation</td><td class="help">each session</td><td><span class="chip ok">watched</span></td></tr>
+          </tbody></table></div>
+          <div class="subhead" style="margin-top:18px">Detected changes</div>
+          <div id="rwFlags"></div>
+          <div class="subhead" style="margin-top:18px">Rules in force</div>
+          <div class="tablewrap"><table><thead><tr><th>Rule the engine applies</th><th>Version</th><th>Effective</th><th>Source</th></tr></thead><tbody>
+            <tr><td>Daily overtime, 1.5x over 8 and 2x over 12</td><td class="mono">v2024.1</td><td class="help">Jan 1, 2024</td><td class="help">Labor Code 510, public works</td></tr>
+            <tr><td>Fringe credit, annualized cost over hours</td><td class="mono">v2022.ab889</td><td class="help">Jan 1, 2022</td><td class="help">AB 889</td></tr>
+            <tr><td>Apprentice ratio, 1 to 5</td><td class="mono">v2017.1</td><td class="help">Apr 1, 2017</td><td class="help">Labor Code 1777.5</td></tr>
+            <tr><td>Late-record penalty, $100 per worker per day</td><td class="mono">v2014.sb854</td><td class="help">Jun 20, 2014</td><td class="help">SB 854</td></tr>
+            <tr><td>eCPR submission schema</td><td class="mono">v2</td><td class="help">in force</td><td class="help">DIR eCPR</td></tr>
+          </tbody></table></div>
+          <p class="help" style="margin-top:10px">A rule change is a new dated row here, not a code change, and the engine applies whichever version was in force for the pay period.</p>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+"use strict";
+/* ===================== DATA (BACKEND: replace with API calls) ===================== */
+const RATES = {
+  carpenter:   { label:"Carpenter (Journeyman)",       base:45.00, fringe:30.00, det:"C-23-31-2026-2",  county:"Sacramento", exp:"Jun 30, 2027 *" },
+  electrician: { label:"Inside Wireman (Electrician)", base:52.00, fringe:28.00, det:"C-16-77-2026-2",  county:"Alameda",    exp:"Feb 28, 2027 **" },
+  laborer:     { label:"Laborer, Group 1",             base:38.00, fringe:24.50, det:"C-61-X-2026-2",   county:"Statewide",  exp:"Jun 30, 2027 *" },
+  cement:      { label:"Cement Mason",                 base:40.00, fringe:28.00, det:"C-09-12-2026-2",  county:"Sacramento", exp:"Jun 30, 2027 *" },
+  roofer:      { label:"Roofer",                       base:41.00, fringe:26.00, det:"C-39-X-2026-2",   county:"Placer",     exp:"Jun 30, 2027 *" },
+  appr_carp:   { label:"Apprentice Carpenter, period 3 (70%)", base:31.50, fringe:30.00, det:"C-23-31-2026-2A", county:"Sacramento", exp:"Jun 30, 2027 *", apprentice:true },
+  appr_elec:   { label:"Apprentice Wireman, period 2 (65%)",   base:33.80, fringe:28.00, det:"C-16-77-2026-2A", county:"Alameda",    exp:"Feb 28, 2027 **", apprentice:true }
+};
+
+function proj(name, body, county, status, crew){ return { name, body, county, status, crew, sub:{certified:false,lcp:false,ecpr:false} }; }
+const CLIENTS = [
+  { id:"harland", name:"Harland Builders Inc.", type:"General contractor", pwcr:"1000012345",
+    projects:[
+      proj("Cedar Creek Elementary, Gym Modernization","Cedar Valley USD","Sacramento","active",
+        [ {name:"M. Delgado",cls:"carpenter",days:[8,8,10,8,8,0,0]},
+          {name:"J. Okafor",cls:"electrician",days:[0,11,8,8,8,0,0]},
+          {name:"S. Whitfield",cls:"laborer",days:[8,8,8,8,8,0,0]},
+          {name:"R. Castellanos",cls:"cement",days:[10,10,10,10,0,0,0]},
+          {name:"T. Nguyen",cls:"appr_carp",days:[8,8,8,0,0,0,0]} ]),
+      proj("Riverbend Water Treatment Upgrade","City of Marwick","Fresno","flag",
+        [ {name:"A. Boateng",cls:"laborer",days:[8,8,8,8,8,0,0]},
+          {name:"P. Ramirez",cls:"cement",days:[9,9,9,9,0,0,0]},
+          {name:"L. Osei",cls:"appr_carp",days:[8,8,8,8,0,0,0]} ])
+    ] },
+  { id:"soleado", name:"Soleado Electric LLC", type:"Electrical subcontractor", pwcr:"1000098765",
+    projects:[
+      proj("Metro Transit Operations Center","Metro Transit Authority","Alameda","active",
+        [ {name:"D. Fenton",cls:"electrician",days:[8,8,12,8,8,0,0]},
+          {name:"K. Adeyemi",cls:"electrician",days:[8,8,8,8,8,0,0]},
+          {name:"B. Santos",cls:"appr_elec",days:[8,8,8,8,0,0,0]} ])
+    ] },
+  { id:"pacific", name:"Pacific Crest Roofing", type:"Roofing subcontractor", pwcr:"1000055512",
+    projects:[
+      proj("Hillcrest Fire Station 12 Reroof","County of Placer","Placer","closeout",
+        [ {name:"G. Moran",cls:"roofer",days:[8,8,8,8,8,0,0]},
+          {name:"H. Villanueva",cls:"roofer",days:[10,10,8,0,0,0,0]},
+          {name:"J. Park",cls:"laborer",days:[8,8,8,8,0,0,0]} ])
+    ] }
+];
+
+let AUDITS = [
+  {from:"DIR Labor Commissioner", req:"CPRs, Cedar Creek wks 9-12", project:"Cedar Creek", due:6, status:"open"},
+  {from:"City of Marwick", req:"Fringe backup, Riverbend", project:"Riverbend", due:0, status:"closed"},
+  {from:"Joint apprenticeship committee", req:"Apprentice dispatch records", project:"Riverbend", due:3, status:"open"}
+];
+const CAL = [
+  ["Fri Dec 4","eCPR submission, Cedar Creek, week ending Nov 29","ok","on track"],
+  ["Fri Dec 4","eCPR submission, Riverbend, week ending Nov 29","warn","hours pending"],
+  ["Jan 15","Annual fringe credit recalculation (AB 889)","neutral",""],
+  ["Mar 4","Predetermined increase, Inside Wireman +$1.50","brass","calendar hold"],
+  ["Jun 30","DIR contractor registration renewal","neutral",""]
+];
+let RW=[
+  {id:"pi",kind:"warn",text:"Predetermined increase scheduled: Inside Wireman +$1.50 on Mar 4, 2027. Calendared; it applies automatically on its effective date."},
+  {id:"schema",kind:"warn",text:"DIR eCPR XML v1 retires Jan 13, 2027. Export is already on v2."}
+];
+let rwChecked=false;
+let lastFlags=[];
+
+let active = { c:0, p:0 };
+const AC = () => CLIENTS[active.c];
+const AP = () => AC().projects[active.p];
+
+/* ===================== ENGINE-START (pure, unit-testable) ===================== */
+function computeDay(h){ const st=Math.min(h,8); const ot=Math.min(Math.max(h-8,0),4); const dt=Math.max(h-12,0); return {st,ot,dt}; }
+function computeEntry(days, base, fringe){
+  let st=0,ot=0,dt=0; for(const h of days){const d=computeDay(h); st+=d.st; ot+=d.ot; dt+=d.dt;}
+  const hours=st+ot+dt;
+  const basePay=st*base+ot*base*1.5+dt*base*2;
+  const fringePay=hours*fringe;
+  const weeklyOnlyBase=Math.min(hours,40)*base+Math.max(hours-40,0)*base*1.5;
+  return {st,ot,dt,hours,basePay,fringePay,gross:basePay+fringePay,dailyDelta:basePay-weeklyOnlyBase};
+}
+function fringeCredit(annualCost, annualHours, required){ const credit=annualHours>0?annualCost/annualHours:0; return {credit,shortfall:Math.max(required-credit,0)}; }
+function latePenalty(workers, daysLate){ return workers*daysLate*100; }
+function apprenticeMinimum(journeymanHours){ return journeymanHours/5; }
+/* ===================== ENGINE-END ===================== */
+
+/* ===================== RENDER ===================== */
+const $ = id => document.getElementById(id);
+const usd = new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
+const usd0 = new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0});
+const fmtH = n => (Math.round(n*100)/100).toString();
+const rowCalc = e => { const r=RATES[e.cls]; return computeEntry(e.days,r.base,r.fringe); };
+function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(toast._h); toast._h=setTimeout(()=>t.classList.remove("show"),3600); }
+
+function renderTopbar(){
+  const sel=$("clientSel");
+  sel.innerHTML = CLIENTS.map((c,i)=>`<option value="${i}" ${i===active.c?"selected":""}>${c.name}</option>`).join("");
+}
+function renderClock(){
+  const d=new Date();
+  const t=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",hour:"numeric",minute:"2-digit",hour12:true}).format(d);
+  const h=parseInt(new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",hour:"numeric",hour12:false}).format(d))%24;
+  const biz=h>=6&&h<18;
+  $("pttime").textContent=t+" PT"+(biz?" · business hours":" · after hours");
+  $("ptdot").className="dot"+(biz?"":" off");
+}
+
+function renderDashboard(){
+  const c=AC();
+  $("dashTitle").textContent="Good afternoon. "+AUDITS.filter(a=>a.status==="open").length+" open items need attention.";
+  $("dashSub").textContent="Public works compliance and client accounting for "+c.name+", across "+c.projects.length+" active project"+(c.projects.length===1?"":"s")+".";
+  // KPIs from active project
+  const crew=AP().crew; let gross=0, delta=0, flags=0;
+  crew.forEach(e=>{const r=rowCalc(e); gross+=r.gross; delta+=r.dailyDelta;});
+  c.projects.forEach(p=>{ if(p.status==="flag") flags++; });
+  $("kpis").innerHTML =
+    `<div class="card kpi accent"><div class="label">CPRs due this week</div><div class="value">${c.projects.length}</div><div class="note">one per active project</div></div>
+     <div class="card kpi"><div class="label">Certified gross, selected project</div><div class="value">${usd0.format(gross)}</div><div class="note">${crew.length} workers, ${AP().name.split(",")[0]}</div></div>
+     <div class="card kpi accent"><div class="label">Underpayment risk caught</div><div class="value">${usd0.format(delta)}</div><div class="note">daily-OT rule vs weekly-only</div></div>
+     <div class="card kpi ${flags?"flag":""}"><div class="label">Open compliance flags</div><div class="value">${flags}</div><div class="note">${flags?"apprentice ratio short":"all clear"}</div></div>`;
+  $("projRows").innerHTML = c.projects.map(p=>{
+    const chip=p.status==="active"?'<span class="chip ok">compliant</span>':p.status==="flag"?'<span class="chip warn">apprentice ratio</span>':'<span class="chip neutral">closeout</span>';
+    return `<tr><td>${p.name}</td><td class="help">${p.body}</td><td class="help">${p.county}</td><td>${chip}</td></tr>`;
+  }).join("");
+  $("calRows").innerHTML = CAL.map(([w,t,k,tag])=>`<div class="row"><span class="when">${w}</span><span>${t}${tag?` <span class="chip ${k}">${tag}</span>`:""}</span></div>`).join("");
+}
+
+function renderPayroll(){
+  // project + add-worker classification selectors
+  $("projSel").innerHTML = AC().projects.map((p,i)=>`<option value="${i}" ${i===active.p?"selected":""}>${p.name}</option>`).join("");
+  $("awCls").innerHTML = Object.keys(RATES).map(k=>`<option value="${k}">${RATES[k].label}</option>`).join("");
+  const crew=AP().crew, body=$("hoursBody"); body.innerHTML="";
+  let tS=0,tO=0,tD=0,tH=0,tB=0,tF=0,tG=0;
+  crew.forEach((e,i)=>{
+    const r=RATES[e.cls], cc=rowCalc(e);
+    tS+=cc.st; tO+=cc.ot; tD+=cc.dt; tH+=cc.hours; tB+=cc.basePay; tF+=cc.fringePay; tG+=cc.gross;
+    const cells=e.days.map((h,d)=>`<td class="num"><input type="number" min="0" max="16" step="0.5" value="${h}" data-i="${i}" data-d="${d}" aria-label="${e.name} day ${d+1}"></td>`).join("");
+    body.insertAdjacentHTML("beforeend",
+      `<tr><td>${e.name}${r.apprentice?' <span class="chip brass">apprentice</span>':''}</td><td class="help">${r.label}</td>${cells}
+       <td class="num">${fmtH(cc.st)} / ${fmtH(cc.ot)} / ${fmtH(cc.dt)}</td><td class="num">${usd.format(cc.basePay)}</td><td class="num">${usd.format(cc.fringePay)}</td><td class="num"><b>${usd.format(cc.gross)}</b></td></tr>`);
+  });
+  $("totHours").textContent=fmtH(tH)+" hours";
+  $("totSplit").textContent=fmtH(tS)+" / "+fmtH(tO)+" / "+fmtH(tD);
+  $("totBase").textContent=usd.format(tB); $("totFringe").textContent=usd.format(tF); $("totGross").textContent=usd.format(tG);
+  body.querySelectorAll("input").forEach(inp=>{
+    inp.addEventListener("input",()=>{
+      const v=parseFloat(inp.value); AP().crew[+inp.dataset.i].days[+inp.dataset.d]=isNaN(v)?0:Math.max(0,Math.min(16,v));
+      resetPipeline(); renderPayroll(); renderCPR(); renderStepper(); renderJE(); renderValidations();
+      const back=$("hoursBody").querySelector(`input[data-i="${inp.dataset.i}"][data-d="${inp.dataset.d}"]`); if(back) back.focus();
+    });
+  });
+  // rates used
+  const seen={}, rr=$("rateRows"); rr.innerHTML="";
+  crew.forEach(e=>{ if(seen[e.cls])return; seen[e.cls]=1; const r=RATES[e.cls];
+    rr.insertAdjacentHTML("beforeend",`<tr><td>${r.label}</td><td class="num">${usd.format(r.base)}</td><td class="num">${usd.format(r.fringe)}</td><td class="num"><b>${usd.format(r.base+r.fringe)}</b></td></tr>`); });
+}
+
+function renderValidations(){
+  const crew=AP().crew; let delta=0, otDays=0, dtDays=0, weekend=0, appH=0, jmH=0;
+  crew.forEach(e=>{ const cc=rowCalc(e); delta+=cc.dailyDelta; weekend+=e.days[5]+e.days[6];
+    e.days.forEach(h=>{ if(h>8)otDays++; if(h>12)dtDays++; });
+    if(RATES[e.cls].apprentice) appH+=cc.hours; else jmH+=cc.hours; });
+  const minApp=apprenticeMinimum(jmH);
+  const v=[];
+  v.push(["ok",`Daily overtime applied on ${otDays} worker-day${otDays===1?"":"s"} over 8 hours${dtDays?`, double time on ${dtDays}`:""}.`]);
+  v.push([delta>0?"info":"ok", delta>0?`Underpayment risk avoided: ${usd.format(delta)} this week versus weekly-only overtime.`:"Daily overtime rule verified; no difference against weekly-only this week."]);
+  v.push(["ok","Fringe at straight value on all hours, overtime included; AB 889 credits recalculated in January."]);
+  v.push(["ok","Classifications match the determination for work performed; split days split the rate."]);
+  v.push([appH>=minApp?"ok":"warn",`Apprentice ratio: ${fmtH(appH)} apprentice h against ${fmtH(jmH)} journeyman (minimum ${fmtH(minApp)}).`]);
+  if(weekend>0) v.push(["warn","Weekend hours entered: confirm the Saturday or Sunday premium in this determination before certifying."]);
+  v.push(["ok",`Contractor registration current, PWCR ${AC().pwcr}; filings on time.`]);
+  lastFlags=v;
+  $("validations").innerHTML=v.map(([k,t])=>`<div class="vitem"><span class="vmark ${k}">${k==="warn"?"!":k==="info"?"i":"✓"}</span><span>${t}</span></div>`).join("");
+}
+
+function renderCPR(){
+  const c=AC(), p=AP();
+  $("payrollNo").textContent="Payroll no. 14";
+  $("docmeta").innerHTML =
+    `<div><b>Contractor</b>${c.name}</div><div><b>PWCR registration</b><span class="mono">${c.pwcr}</span></div>
+     <div><b>Project</b>${p.name}</div><div><b>DIR project ID</b><span class="mono">PWC-100 #497213</span></div>
+     <div><b>Awarding body</b>${p.body}</div><div><b>County</b>${p.county}</div>
+     <div><b>Week ending</b>Nov 29, 2026</div><div><b>Payroll number</b>14</div>`;
+  const body=$("cprBody"); body.innerHTML="";
+  let tRegH=0,tOtH=0,tDtH=0,tReg=0,tOt=0,tDt=0,tFr=0,tG=0,calc="";
+  p.crew.forEach(e=>{
+    const r=RATES[e.cls], cc=rowCalc(e);
+    const otRate=r.base*1.5, dtRate=r.base*2;
+    const regPay=cc.st*r.base, otPay=cc.ot*otRate, dtPay=cc.dt*dtRate;
+    tRegH+=cc.st; tOtH+=cc.ot; tDtH+=cc.dt; tReg+=regPay; tOt+=otPay; tDt+=dtPay; tFr+=cc.fringePay; tG+=cc.gross;
+    body.insertAdjacentHTML("beforeend",
+      `<tr><td>${e.name}</td><td>${r.label}</td><td class="num">${fmtH(cc.st)}</td><td class="num">${fmtH(cc.ot)}</td><td class="num">${fmtH(cc.dt)}</td><td class="num">${usd.format(r.base)}</td><td class="num">${usd.format(otRate)}</td><td class="num">${usd.format(regPay)}</td><td class="num">${usd.format(otPay)}</td><td class="num">${usd.format(dtPay)}</td><td class="num">${usd.format(cc.fringePay)}</td><td class="num"><b>${usd.format(cc.gross)}</b></td></tr>`);
+    calc+=`<div class="calcrow"><div class="who">${e.name} &#183; ${r.label}</div><div class="math">`+
+      `Straight&nbsp;&nbsp; ${fmtH(cc.st)} h <span class="op">&times;</span> ${usd.format(r.base)} <span class="op">=</span> ${usd.format(regPay)}<br>`+
+      `Overtime&nbsp;&nbsp; ${fmtH(cc.ot)} h <span class="op">&times;</span> ${usd.format(otRate)} <span class="op">(${usd.format(r.base)} &times; 1.5)</span> <span class="op">=</span> ${usd.format(otPay)}<br>`+
+      (cc.dt>0?`Double time&nbsp;&nbsp; ${fmtH(cc.dt)} h <span class="op">&times;</span> ${usd.format(dtRate)} <span class="op">(${usd.format(r.base)} &times; 2)</span> <span class="op">=</span> ${usd.format(dtPay)}<br>`:"")+
+      `Fringe&nbsp;&nbsp; ${fmtH(cc.hours)} h <span class="op">&times;</span> ${usd.format(r.fringe)} <span class="op">(all hours)</span> <span class="op">=</span> ${usd.format(cc.fringePay)}<br>`+
+      `<span class="tot">Gross&nbsp;&nbsp; ${usd.format(regPay)} + ${usd.format(otPay)}${cc.dt>0?` + ${usd.format(dtPay)}`:""} + ${usd.format(cc.fringePay)} = ${usd.format(cc.gross)}</span>`+
+      `</div></div>`;
+  });
+  $("cprRegH").textContent=fmtH(tRegH); $("cprOtH").textContent=fmtH(tOtH); $("cprDtH").textContent=fmtH(tDtH);
+  $("cprRegPay").textContent=usd.format(tReg); $("cprOtPay").textContent=usd.format(tOt); $("cprDtPay").textContent=usd.format(tDt);
+  $("cprFringe").textContent=usd.format(tFr); $("cprGross").textContent=usd.format(tG);
+  $("calcDetail").innerHTML=calc;
+  // reflect certify state for this project
+  const s=p.sub;
+  $("cprdoc").classList.toggle("certified", s.certified);
+  $("sigName").textContent = s.certified ? "Kadeem Haughton, payroll administrator" : "";
+  $("sigDate").textContent = s.certified ? "December 1, 2026" : "";
+}
+
+function renderStepper(){
+  const s=AP().sub;
+  const steps=[["Prepared",true],["Certified",s.certified],["LCPtracker review",s.lcp],["DIR eCPR filed",s.ecpr]];
+  let html="";
+  steps.forEach((st,i)=>{
+    const done=st[1], activeStep=!done && (i===0 || steps[i-1][1]);
+    html+=`<div class="step ${done?"done":activeStep?"active":""}"><span class="dot">${done?"✓":i+1}</span><span class="lbl">${st[0]}</span></div>`;
+    if(i<steps.length-1) html+=`<span class="stepbar ${done?"done":""}"></span>`;
+  });
+  $("stepper").innerHTML=html;
+  $("lcpBtn").disabled = !s.certified || s.lcp;
+  $("ecprBtn").disabled = !s.lcp || s.ecpr;
+  $("wh347Btn").disabled = !s.certified;
+  $("certifyBtn").disabled = s.certified;
+  $("certStatus").textContent = s.ecpr ? "Filed with DIR eCPR." : s.lcp ? "Approved in LCPtracker; ready for eCPR." : s.certified ? "Certified; ready for LCPtracker review." : "Not yet certified.";
+}
+function resetPipeline(){ AP().sub={certified:false,lcp:false,ecpr:false}; }
+
+
+function renderCompliance(){
+  $("regPwcr").textContent="PWCR "+AC().pwcr;
+  $("auditRows").innerHTML=AUDITS.map(a=>{
+    const chip = a.status==="closed" ? '<span class="chip ok">closed</span>'
+      : a.due<=3 ? `<span class="chip crit">due in ${a.due} d</span>` : `<span class="chip warn">due in ${a.due} d</span>`;
+    return `<tr><td>${a.from}</td><td>${a.req}</td><td class="help">${a.project}</td><td class="help">${a.status==="closed"?"—":a.due+" days"}</td><td>${chip}</td></tr>`;
+  }).join("");
+}
+
+function renderIntegrations(){
+  $("mapJob").textContent = AP().body+" › "+AP().name.split(",")[0];
+  renderJE();
+}
+function renderJE(){
+  let tB=0,tF=0; AP().crew.forEach(e=>{const cc=rowCalc(e); tB+=cc.basePay; tF+=cc.fringePay;});
+  const job=AP().body+" : "+AP().name.split(",")[0]+" &#183; Class: Public Works";
+  $("jeBody").innerHTML=
+    `<tr><td class="mono">5110 Job labor, wages</td><td class="help">${job}</td><td class="num">${usd.format(tB)}</td><td class="num"></td></tr>
+     <tr><td class="mono">5120 Job labor, fringe</td><td class="help">${job}</td><td class="num">${usd.format(tF)}</td><td class="num"></td></tr>
+     <tr><td class="mono indent">2110 Payroll liabilities</td><td class="help">wages payable, wk 11/29</td><td class="num"></td><td class="num">${usd.format(tB)}</td></tr>
+     <tr><td class="mono indent">2140 Fringe benefits payable</td><td class="help">benefit plans + cash in lieu</td><td class="num"></td><td class="num">${usd.format(tF)}</td></tr>
+     <tr><td colspan="2"><b>Totals, balanced</b></td><td class="num"><b>${usd.format(tB+tF)}</b></td><td class="num"><b>${usd.format(tB+tF)}</b></td></tr>`;
+}
+
+function renderRates(){
+  $("detRows").innerHTML=Object.values(RATES).map(r=>`<tr><td>${r.label}</td><td class="mono">${r.det}</td><td class="help">${r.county}</td><td class="num">${usd.format(r.base)}</td><td class="num">${usd.format(r.fringe)}</td><td class="num"><b>${usd.format(r.base+r.fringe)}</b></td><td class="help">${r.exp}</td></tr>`).join("");
+}
+
+function renderRw(){
+  const box=$("rwFlags"); if(!box) return;
+  box.innerHTML = RW.length
+    ? RW.map(f=>`<div class="vitem"><span class="vmark ${f.kind}">${f.kind==="warn"?"!":f.kind==="ok"?"✓":"i"}</span><span>${f.text}${f.action?` <button class="btn sm" data-rw="${f.id}" style="margin-left:6px;padding:4px 10px">${f.action}</button>`:""}</span></div>`).join("")
+    : '<div class="help">No open changes. Last checked just now.</div>';
+  box.querySelectorAll("button[data-rw]").forEach(b=>b.addEventListener("click",()=>applyRw(b.dataset.rw)));
+}
+function applyRw(id){
+  if(id==="newdet"){
+    RATES.electrician.base=53.50; RATES.electrician.det="C-16-77-2026-3"; RATES.electrician.exp="Aug 22, 2027 *";
+    RW=RW.filter(f=>f.id!=="newdet");
+    RW.unshift({id:"applied",kind:"ok",text:"Applied: Inside Wireman base updated to $53.50 (determination C-16-77-2026-3). Open payrolls using this classification were re-validated automatically."});
+    renderAll(); toast("Rate updated; affected payrolls re-validated.");
+  }
+}
+function renderFringeCalc(){
+  const cost=parseFloat($("fbCost").value)||0, hrs=parseFloat($("fbHours").value)||0, req=parseFloat($("fbReq").value)||0;
+  const r=fringeCredit(cost,hrs,req);
+  $("fbOut").innerHTML=`Hourly credit: <b>${usd.format(r.credit)}</b> &#183; Required: <b>${usd.format(req)}</b> &#183; `+
+    (r.shortfall>0?`Cash in lieu owed: <b style="color:var(--warn)">${usd.format(r.shortfall)}/hr</b> (${usd.format(r.shortfall*40)} on a 40-hour week)`:`<span style="color:var(--ok)"><b>Fully covered by benefit plans.</b></span>`);
+}
+function renderPenaltyCalc(){
+  const w=parseInt($("pxWorkers").value)||0, d=parseInt($("pxDays").value)||0;
+  $("pxOut").innerHTML=`Late-records exposure: <b style="color:var(--crit)">${usd.format(latePenalty(w,d))}</b><span class="help"> &#183; ${w} workers x ${d} days x $100. Underpayments add up to ${usd.format(200*w)} per day plus back wages and about 10% interest.</span>`;
+}
+
+function csvCell(s){ s=String(s); return /[",\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s; }
+function xmlEsc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+function buildLcpCsv(){
+  const c=AC(), p=AP();
+  const head=["ProjectName","DIRProjectID","ContractorName","PWCR","WeekEnding","EmployeeName","SSNLast4","WorkClassification","Mon","Tue","Wed","Thu","Fri","Sat","Sun","TotalHours","STHours","OTHours","DTHours","BaseRate","OTRate","DTRate","FringeRate","GrossPay"];
+  const rows=[head.join(",")];
+  p.crew.forEach(e=>{ const r=RATES[e.cls], cc=rowCalc(e);
+    rows.push([csvCell(p.name),"PWC-100-497213",csvCell(c.name),c.pwcr,"2026-11-29",csvCell(e.name),"XXXX",csvCell(r.label),
+      ...e.days.map(h=>fmtH(h)), fmtH(cc.hours),fmtH(cc.st),fmtH(cc.ot),fmtH(cc.dt),
+      r.base.toFixed(2),(r.base*1.5).toFixed(2),(r.base*2).toFixed(2),r.fringe.toFixed(2),cc.gross.toFixed(2)].join(","));
+  });
+  return rows.join("\n");
+}
+function buildEcprXml(){
+  const c=AC(), p=AP(); let emp="";
+  p.crew.forEach(e=>{ const r=RATES[e.cls], cc=rowCalc(e);
+    emp+="    <Employee>\n"+
+      "      <Name>"+xmlEsc(e.name)+"</Name>\n"+
+      "      <SSNLast4>XXXX</SSNLast4>\n"+
+      "      <WorkClassification>"+xmlEsc(r.label)+"</WorkClassification>\n"+
+      "      <StraightHours>"+fmtH(cc.st)+"</StraightHours>\n"+
+      "      <OvertimeHours>"+fmtH(cc.ot)+"</OvertimeHours>\n"+
+      "      <DoubleTimeHours>"+fmtH(cc.dt)+"</DoubleTimeHours>\n"+
+      "      <BaseRate>"+r.base.toFixed(2)+"</BaseRate>\n"+
+      "      <FringeRate>"+r.fringe.toFixed(2)+"</FringeRate>\n"+
+      "      <GrossWages>"+cc.gross.toFixed(2)+"</GrossWages>\n"+
+      "    </Employee>\n"; });
+  return '<?xml version="1.0" encoding="UTF-8"?>\n'+
+    '<eCPR schemaVersion="2.0">\n'+
+    "  <Payroll>\n"+
+    "    <Contractor>"+xmlEsc(c.name)+"</Contractor>\n"+
+    "    <PWCRegistration>"+c.pwcr+"</PWCRegistration>\n"+
+    "    <DIRProjectID>PWC-100-497213</DIRProjectID>\n"+
+    "    <AwardingBody>"+xmlEsc(p.body)+"</AwardingBody>\n"+
+    "    <County>"+xmlEsc(p.county)+"</County>\n"+
+    "    <WeekEnding>2026-11-29</WeekEnding>\n"+
+    "    <PayrollNumber>14</PayrollNumber>\n"+
+    "  </Payroll>\n"+
+    "  <Employees>\n"+emp+"  </Employees>\n"+
+    "</eCPR>";
+}
+function showExport(text,note){ const pre=$("exportOut"); pre.textContent=text; pre.style.display="block"; $("expCopy").style.display="inline-block"; $("expNote").textContent=note; }
+
+function renderAll(){ renderTopbar(); renderDashboard(); renderPayroll(); renderValidations(); renderCPR(); renderStepper(); renderCompliance(); renderIntegrations(); renderRates(); renderRw(); }
+
+/* ---------- router ---------- */
+const VIEWS=["dashboard","payroll","compliance","integrations","rates"];
+const CRUMBS={dashboard:"Dashboard",payroll:"Certified payroll",compliance:"Compliance",integrations:"Integrations",rates:"Wage rates"};
+function route(){ let v=location.hash.replace("#",""); if(!VIEWS.includes(v))v="dashboard";
+  VIEWS.forEach(x=>$("view-"+x).classList.toggle("on",x===v));
+  document.querySelectorAll("#nav a").forEach(a=>a.classList.toggle("active",a.dataset.view===v));
+  $("crumb").textContent=CRUMBS[v];
+}
+window.addEventListener("hashchange",route);
+
+/* ===================== AI ASSIST (prototype simulations) ===================== */
+// In production each of these calls a provider-agnostic AI endpoint (see the
+// engineering spec). Here they are deterministic stand-ins so the flow is
+// demoable with no key, and every one keeps a human in the loop before anything
+// is certified or filed.
+const TASK_MAP=[
+  [/wir(e|ing)|conduit|outlet|volt|electric|panel|breaker/i,"electrician"],
+  [/fram|form(work)?|joist|truss|carpentr|drywall|door|cabinet|stair/i,"carpenter"],
+  [/concret|cement|mason|slab|pour|trowel|finish/i,"cement"],
+  [/roof|membrane|shingle|flashing|torch|underlay/i,"roofer"],
+  [/dig|haul|clean|demo|flag|labor|load|sweep|general/i,"laborer"]
+];
+function aiClassify(text){ for(const [re,cls] of TASK_MAP){ if(re.test(text)) return {cls,conf:"high"}; } return {cls:"laborer",conf:"low"}; }
+function aiTimesheet(){ return [
+  {name:"W. Carrington",cls:"carpenter",days:[8,8,9,8,8,0,0],conf:"high"},
+  {name:"E. Montoya",cls:"laborer",days:[8,8,8,10,8,0,0],conf:"high"},
+  {name:"D. Rhodes",cls:"electrician",days:[0,8,8,8,8,4,0],conf:"review"}
+]; }
+let tsRows=[];
+function renderTsPreview(){
+  tsRows=aiTimesheet();
+  const rows=tsRows.map(r=>`<tr><td>${r.name}</td><td class="help">${RATES[r.cls].label}</td><td class="num">${r.days.reduce((a,b)=>a+b,0)} h</td><td><span class="chip ${r.conf==="review"?"warn":"ok"}">${r.conf==="review"?"needs review":"high confidence"}</span></td></tr>`).join("");
+  const o=$("tsPreview"); o.style.display="block";
+  o.innerHTML=`<p class="help" style="margin-bottom:8px">Extracted ${tsRows.length} workers from the file and mapped them to this week's schema. Review, then import. Low-confidence rows are flagged for a human.</p>
+    <div class="tablewrap"><table><thead><tr><th>Name</th><th>Classification</th><th class="num">Week</th><th>Confidence</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="btnrow" style="margin-top:10px"><button class="btn sm" id="tsImport">Import ${tsRows.length} to payroll</button><button class="btn sm secondary" id="tsDiscard">Discard</button></div>`;
+  $("tsImport").addEventListener("click",()=>{ tsRows.forEach(r=>AP().crew.push({name:r.name,cls:r.cls,days:r.days.slice()})); resetPipeline(); o.style.display="none"; renderPayroll(); renderValidations(); renderCPR(); renderStepper(); renderJE(); renderDashboard(); toast(tsRows.length+" workers imported from the timesheet."); });
+  $("tsDiscard").addEventListener("click",()=>{ o.style.display="none"; });
+}
+function aiExplain(){
+  const warns=lastFlags.filter(f=>f[0]==="warn");
+  if(!warns.length) return '<div class="help">No open flags to explain. Everything passes the California checks for this payroll.</div>';
+  return warns.map(([,t])=>{
+    let fix="Review the entry and confirm it against the determination before certifying.";
+    if(/apprentice/i.test(t)) fix="File a DAS-142 dispatch request and add apprentice hours until the ratio reaches one apprentice hour per five journeyman hours, or document the approved exemption.";
+    else if(/weekend|Saturday|Sunday/i.test(t)) fix="Open the project's determination, confirm the Saturday or Sunday premium, and set the weekend multiplier on the affected days.";
+    return `<div class="calcrow"><div class="who">Why it flagged</div><div class="math" style="font-family:var(--font-ui)">${t}<br><b>Suggested fix:</b> ${fix}</div></div>`;
+  }).join("");
+}
+function aiAuditDraft(){
+  const open=AUDITS.filter(a=>a.status==="open").sort((a,b)=>a.due-b.due)[0];
+  if(!open) return '<div class="help">No open documentation requests.</div>';
+  const p=AP();
+  return `<div class="calcrow"><div class="who">Draft response &#183; ${open.from}</div><div class="math" style="font-family:var(--font-ui)">
+    <b>Request:</b> ${open.req} (${open.project}), due in ${open.due} days under Labor Code 1776.<br>
+    <b>Package assembled:</b> the certified payroll reports for the weeks requested, each with its Statement of Compliance, the fringe benefit backup (AB 889 annualized credit), and the DAS-140 and DAS-142 apprenticeship records.<br>
+    <b>Cover note:</b> "Please find enclosed the certified payroll records responsive to your request for ${p.name}. Each report is certified under Labor Code 1776 and reflects prevailing wage, daily overtime, and fringe paid for the classifications of work performed. Supporting fringe and apprenticeship documentation is attached. Please advise if any further detail is required."</div>
+    <div class="btnrow" style="margin-top:8px"><button class="btn sm secondary" id="auditCopy">Copy draft</button><span class="help">A human reviews and sends; nothing is transmitted automatically.</span></div></div>`;
+}
+function aiParseDet(){
+  return `<div class="calcrow"><div class="who">Parsed determination &#183; <span class="mono">C-16-77-2026-2</span></div><div class="math" style="font-family:var(--font-ui)">
+    <b>Classification:</b> Inside Wireman (Electrician), Alameda County<br>
+    <b>Basic hourly:</b> $52.00 &#183; <b>Fringe:</b> $28.00 &#183; <b>Total:</b> $80.00<br>
+    <b>Overtime:</b> 1.5x after 8 h/day, 2x after 12 h/day; Saturday 1.5x<br>
+    <b>Predetermined increase:</b> +$1.50 effective Mar 4, 2027 (double asterisk)<br>
+    <b>Diff vs stored:</b> matches the rate in force; no change. The Mar 4 increase is already calendared.</div></div>`;
+}
+
+/* ---------- events ---------- */
+$("clientSel").addEventListener("change",e=>{ active.c=+e.target.value; active.p=0; renderAll(); toast("Switched to "+AC().name+"."); });
+$("projSel").addEventListener("change",e=>{ active.p=+e.target.value; renderPayroll(); renderValidations(); renderCPR(); renderStepper(); renderJE(); });
+
+$("awBtn").addEventListener("click",()=>{
+  const name=$("awName").value.trim(); if(!name){ toast("Enter a worker name."); return; }
+  AP().crew.push({name, cls:$("awCls").value, days:[8,8,8,8,8,0,0]}); $("awName").value="";
+  resetPipeline(); renderPayroll(); renderValidations(); renderCPR(); renderStepper(); renderJE(); renderDashboard();
+  toast(name+" added to "+AP().name.split(",")[0]+".");
+});
+$("apBtn").addEventListener("click",()=>{
+  const name=$("apName").value.trim(); if(!name){ toast("Enter a project name."); return; }
+  AC().projects.push(proj(name,"(set awarding body)",AC().projects[0]?AC().projects[0].county:"Sacramento","active",[])); $("apName").value="";
+  active.p=AC().projects.length-1; renderAll();
+  toast('Project "'+name+'" added. Add workers to build its payroll.');
+});
+$("arBtn").addEventListener("click",()=>{
+  const from=$("arFrom").value.trim(), req=$("arReq").value.trim(); if(!from||!req){ toast("Enter who it's from and the request."); return; }
+  AUDITS.push({from, req, project:AP().name.split(",")[0], due:parseInt($("arDue").value)||10, status:"open"});
+  $("arFrom").value=""; $("arReq").value=""; renderCompliance(); renderDashboard(); toast("Documentation request logged.");
+});
+
+$("certifyBtn").addEventListener("click",()=>{ AP().sub.certified=true; renderCPR(); renderStepper(); toast("Report certified. Statement of Compliance signed."); });
+$("lcpBtn").addEventListener("click",()=>{ AP().sub.lcp=true; renderStepper(); toast("Approved in LCPtracker by the prime approver."); });
+$("ecprBtn").addEventListener("click",()=>{ AP().sub.ecpr=true; renderStepper(); toast("Filed with DIR eCPR as XML v2."); });
+$("wh347Btn").addEventListener("click",()=> toast("WH-347 generated for federally funded work."));
+$("qboConnect").addEventListener("click",()=>{ $("qboDisconnected").style.display="none"; $("qboConnected").style.display="block"; toast("Connected to QuickBooks. Production runs Intuit OAuth 2.0 server-side."); });
+$("jePost").addEventListener("click",()=> toast("Journal entry queued for "+AP().name.split(",")[0]+", posts with sub-customer and class."));
+$("expLcp").addEventListener("click",()=> showExport(buildLcpCsv(),"LCPtracker upload layout. Final column names map on the template's Instructions tab; the download runs server-side in the full build."));
+$("expXml").addEventListener("click",()=> showExport(buildEcprXml(),"DIR eCPR XML (v2), the shape LCPtracker's DIR XML button produces; the download runs server-side in the full build."));
+$("expCopy").addEventListener("click",()=>{ const t=$("exportOut").textContent; (navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast("Copied to clipboard.")).catch(()=>toast("Select the text and copy manually.")); });
+$("rwCheck").addEventListener("click",()=>{
+  if(rwChecked){ toast("No new changes since the last check."); return; }
+  rwChecked=true;
+  let n=0; CLIENTS.forEach(c=>c.projects.forEach(p=>{ if(p.crew.some(e=>e.cls==="electrician")) n++; }));
+  RW.unshift({id:"newdet",kind:"warn",text:"New determination detected: Inside Wireman (Alameda) base $52.00 → $53.50, issued today. "+n+" active project"+(n===1?"":"s")+" use this classification.",action:"Apply & re-validate"});
+  renderRw(); toast("Check complete: 1 change detected.");
+});
+$("tsBtn").addEventListener("click",renderTsPreview);
+$("tsFile").addEventListener("change",renderTsPreview);
+$("awSuggest").addEventListener("click",()=>{ const t=$("awTask").value.trim(); if(!t){ toast("Describe the work first."); return; } const r=aiClassify(t); $("awCls").value=r.cls; toast("AI suggests "+RATES[r.cls].label+(r.conf==="low"?" (low confidence, confirm)":" (confirm before adding)")); });
+$("explainBtn").addEventListener("click",()=>{ const o=$("explainOut"); o.style.display="block"; o.innerHTML=aiExplain(); });
+$("auditDraft").addEventListener("click",()=>{ const o=$("auditOut"); o.style.display="block"; o.innerHTML=aiAuditDraft(); const c=$("auditCopy"); if(c) c.addEventListener("click",()=>{ (navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(o.innerText):Promise.reject()).then(()=>toast("Draft copied.")).catch(()=>toast("Select the text to copy.")); }); });
+$("rwParse").addEventListener("click",()=>{ const o=$("rwParseOut"); o.style.display="block"; o.innerHTML=aiParseDet(); toast("Determination parsed and compared to the stored version."); });
+
+["fbCost","fbHours","fbReq"].forEach(id=>$(id).addEventListener("input",renderFringeCalc));
+["pxWorkers","pxDays"].forEach(id=>$(id).addEventListener("input",renderPenaltyCalc));
+
+/* ---------- init ---------- */
+renderAll(); renderFringeCalc(); renderPenaltyCalc(); renderClock(); setInterval(renderClock,30000); route();
+</script>
+</body>
+</html>
