@@ -110,6 +110,43 @@ describe('Tie-out invariant 4: DIR eCPR XML GrossWages sum == CPR total gross', 
   });
 });
 
+describe('Tie-out invariant 6: QuickBooks journal splits map to engine components', () => {
+  it('job wages debit == base pay, job fringe debit == fringe pay, credits mirror, and base+fringe == gross', () => {
+    const c = cedarCreekComputed();
+    const je = buildJournalEntry(c, DEMO_QBO_MAPPING, { docNumber: 'PR-14' });
+    const amt = (ref: string, type: 'Debit' | 'Credit') =>
+      je.Line.filter(
+        (l) => l.JournalEntryLineDetail.AccountRef.value === ref && l.JournalEntryLineDetail.PostingType === type,
+      ).reduce((a, l) => a + amountStringToCents(l.Amount.toFixed(2)), 0);
+
+    expect(amt(DEMO_QBO_MAPPING.jobWagesAccountRef, 'Debit')).toBe(c.totals.basePayCents);
+    expect(amt(DEMO_QBO_MAPPING.jobFringeAccountRef, 'Debit')).toBe(c.totals.fringePayCents);
+    expect(amt(DEMO_QBO_MAPPING.wagesPayableAccountRef, 'Credit')).toBe(c.totals.basePayCents);
+    expect(amt(DEMO_QBO_MAPPING.fringePayableAccountRef, 'Credit')).toBe(c.totals.fringePayCents);
+    expect(c.totals.basePayCents + c.totals.fringePayCents).toBe(c.totals.grossCents);
+  });
+});
+
+describe('Tie-out invariant 7: every CPR line is internally consistent to the cent', () => {
+  it('line base == reg+ot+dt, line gross == base+fringe, and line sums equal the totals', () => {
+    const c = cedarCreekComputed();
+    for (const l of c.lines) {
+      expect(l.basePayCents).toBe(l.regPayCents + l.otPayCents + l.dtPayCents);
+      expect(l.grossCents).toBe(l.regPayCents + l.otPayCents + l.dtPayCents + l.fringePayCents);
+    }
+    const sumBase = c.lines.reduce((a, l) => a + l.basePayCents, 0);
+    const sumFringe = c.lines.reduce((a, l) => a + l.fringePayCents, 0);
+    const sumReg = c.lines.reduce((a, l) => a + l.regPayCents, 0);
+    const sumOt = c.lines.reduce((a, l) => a + l.otPayCents, 0);
+    const sumDt = c.lines.reduce((a, l) => a + l.dtPayCents, 0);
+    expect(sumBase).toBe(c.totals.basePayCents);
+    expect(sumFringe).toBe(c.totals.fringePayCents);
+    expect(sumReg).toBe(c.totals.regPayCents);
+    expect(sumOt).toBe(c.totals.otPayCents);
+    expect(sumDt).toBe(c.totals.dtPayCents);
+  });
+});
+
 describe('Tie-out invariant 5: a certified payroll snapshot is immutable', () => {
   it('a later rate change does not alter the snapshot or its exports', () => {
     // The certified snapshot (what certify_payroll stores in computed_json).

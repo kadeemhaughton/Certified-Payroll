@@ -20,7 +20,8 @@ export function AppHeader({ session }: { session: SessionUser | null }) {
               <Link href="/dashboard">Dashboard</Link>
               <Link href="/payroll">Certified payroll</Link>
               <Link href="/compliance">Compliance</Link>
-              <Link href="/regulatory-watch">Wage rates</Link>
+              <Link href="/rates">Wage rates</Link>
+              <Link href="/regulatory-watch">Regulatory watch</Link>
               <Link href="/integrations">Integrations</Link>
               {session.role === 'admin' ? <Link href="/admin">Admin</Link> : null}
             </nav>

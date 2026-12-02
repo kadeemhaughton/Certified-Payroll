@@ -892,6 +892,13 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      advance_payroll_filing: {
+        Args: {
+          p_payroll_id: string
+          p_target: Database["public"]["Enums"]["payroll_status"]
+        }
+        Returns: Database["public"]["Tables"]["payrolls"]["Row"]
+      }
       app_has_client: { Args: { fc: string }; Returns: boolean }
       app_is_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
       app_user_role: {

@@ -66,13 +66,12 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
   // Phase 3 assistant: built-in deterministic helpers (no external model, no key).
   const [explain, setExplain] = useState<{ flag: string; explanation: string; suggested_fix: string }[] | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
-  const [classifyInput, setClassifyInput] = useState('');
-  const [classifyResult, setClassifyResult] = useState<{
-    classification: string | null;
-    confidence: number;
-    determination_id: string | null;
-    rationale: string;
-  } | null>(null);
+  // Add-worker form (classify Suggest pre-fills the classification).
+  const [awName, setAwName] = useState('');
+  const [awDesc, setAwDesc] = useState('');
+  const [awClass, setAwClass] = useState('');
+  const [awSsn, setAwSsn] = useState('');
+  const [suggestNote, setSuggestNote] = useState<string | null>(null);
   const [tsText, setTsText] = useState('');
   const [tsResult, setTsResult] = useState<{
     rows: { name: string; classification: string | null; hours_by_day: number[]; confidence: number; _issues?: string[] }[];
@@ -311,17 +310,91 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
     }
   }
 
-  async function onClassify() {
-    if (!payrollId || !classifyInput.trim()) return;
+  async function onSuggest() {
+    if (!payrollId || !awDesc.trim()) return;
     setAiBusy(true);
+    setSuggestNote(null);
     try {
       const res = await fetch('/api/ai/classify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: classifyInput, payrollId }),
+        body: JSON.stringify({ text: awDesc, payrollId }),
       });
       const data = await res.json();
-      if (res.ok) setClassifyResult(data);
+      if (res.ok && data.classification) {
+        setAwClass(data.classification);
+        setSuggestNote(
+          `Suggested ${data.classification} (${Math.round((data.confidence ?? 0) * 100)}% confidence${data.determination_id ? ', determination on file' : ', no determination for this county yet'}). Confirm before adding.`,
+        );
+      } else {
+        setSuggestNote(data.rationale ?? 'No suggestion; enter the classification manually.');
+      }
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  async function onAddWorker() {
+    if (!payrollId || !awName.trim() || !awClass.trim()) return;
+    setAiBusy(true);
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/payroll/${payrollId}/lines`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: awName, classification: awClass, ssnLast4: awSsn }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ kind: 'crit', text: data.error ?? 'Could not add the worker' });
+        return;
+      }
+      setBanner({
+        kind: data.determinationResolved ? 'ok' : 'warn',
+        text: data.determinationResolved
+          ? `${awName} added. Validate to compute pay.`
+          : `${awName} added, but no determination matched "${awClass}" for this county; pay stays zero until the classification matches a wage rate.`,
+      });
+      setAwName('');
+      setAwDesc('');
+      setAwClass('');
+      setAwSsn('');
+      setSuggestNote(null);
+      await loadPayroll(payrollId);
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  async function onImport() {
+    if (!payrollId || !tsResult || tsResult.rows.length === 0) return;
+    setAiBusy(true);
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/payroll/${payrollId}/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rows: tsResult.rows.map((r) => ({
+            name: r.name,
+            classification: r.classification,
+            hours_by_day: r.hours_by_day,
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ kind: 'crit', text: data.error ?? 'Import failed' });
+        return;
+      }
+      const failed = (data.failed ?? []).length;
+      setBanner({
+        kind: failed ? 'warn' : 'ok',
+        text: `Imported ${data.created} worker${data.created === 1 ? '' : 's'}${failed ? `, ${failed} skipped` : ''}. Validate to compute pay.`,
+      });
+      setTsResult(null);
+      setTsText('');
+      await loadPayroll(payrollId);
     } finally {
       setAiBusy(false);
     }
@@ -340,6 +413,55 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
       if (res.ok) setTsResult(data);
     } finally {
       setAiBusy(false);
+    }
+  }
+
+  async function onAdvance(target: 'lcp_review' | 'filed') {
+    if (!payrollId) return;
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/payroll/${payrollId}/advance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ kind: 'crit', text: data.error ?? 'Could not advance filing status' });
+        return;
+      }
+      setStatus(target);
+      setBanner({
+        kind: 'ok',
+        text: target === 'lcp_review' ? 'Marked approved in LCPtracker.' : 'Marked filed with DIR eCPR.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onAddProject() {
+    if (!client) return;
+    const name = window.prompt(`New project name for ${client.name}:`)?.trim();
+    if (!name) return;
+    const county = window.prompt('County (optional):')?.trim() || undefined;
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ firmClientId: client.id, name, county }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ kind: 'crit', text: data.error ?? 'Could not create the project' });
+        return;
+      }
+      window.location.reload();
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -378,6 +500,11 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
                 </option>
               ))}
             </select>
+          </div>
+          <div className="field" style={{ alignSelf: 'flex-end' }}>
+            <button className="btn sm" onClick={onAddProject} disabled={busy || !client}>
+              New project
+            </button>
           </div>
         </div>
       </div>
@@ -486,6 +613,16 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
                   Certify payroll
                 </button>
               ) : null}
+              {(role === 'onshore_approver' || role === 'admin') && status === 'certified' ? (
+                <button className="btn" onClick={() => onAdvance('lcp_review')} disabled={busy}>
+                  Mark LCPtracker-approved
+                </button>
+              ) : null}
+              {(role === 'onshore_approver' || role === 'admin') && status === 'lcp_review' ? (
+                <button className="btn" onClick={() => onAdvance('filed')} disabled={busy}>
+                  Mark filed (DIR eCPR)
+                </button>
+              ) : null}
               {!certified && !canSubmit && !canRequestChanges && !canCertify ? (
                 <span className="help">
                   {submitted ? 'Submitted and waiting for an approver.' : 'Validate, then submit for approval.'}
@@ -527,107 +664,120 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
             </div>
           ) : null}
 
-          <div className="panel">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <h2 style={{ margin: 0 }}>Assistant</h2>
-              <span className="chip neutral">Built-in · deterministic · no external model</span>
-            </div>
-            <p className="help" style={{ marginBottom: 10 }}>
-              Suggestions only. A person confirms before anything is added, imported, or certified.
-            </p>
-
-            <h3 style={{ margin: '8px 0 6px' }}>Classify work</h3>
-            <div className="row">
-              <div className="field" style={{ minWidth: 280 }}>
-                <label>Describe the work</label>
-                <input
-                  value={classifyInput}
-                  onChange={(e) => setClassifyInput(e.target.value)}
-                  placeholder="e.g. ran conduit and wired a panel"
-                />
+          {!certified && !submitted ? (
+            <div className="panel">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <h2 style={{ margin: 0 }}>Add workers</h2>
+                <span className="chip neutral">Built-in · deterministic · no external model</span>
               </div>
-              <button className="btn" onClick={onClassify} disabled={aiBusy || !classifyInput.trim()}>
-                Suggest classification
-              </button>
-            </div>
-            {classifyResult ? (
-              <p className="help" style={{ marginTop: 8 }}>
-                {classifyResult.classification ? (
-                  <>
-                    <b>{classifyResult.classification}</b> ({Math.round(classifyResult.confidence * 100)}% confidence
-                    {classifyResult.determination_id ? ', determination on file' : ', no determination for this county'}
-                    ). {classifyResult.rationale}
-                  </>
-                ) : (
-                  <>No suggestion. {classifyResult.rationale}</>
-                )}
+              <p className="help" style={{ marginBottom: 10 }}>
+                A classification suggestion is a draft; the rate is resolved from the determination in force, and the
+                engine computes pay only after you validate.
               </p>
-            ) : null}
 
-            <h3 style={{ margin: '14px 0 6px' }}>Timesheet preview</h3>
-            <p className="help" style={{ marginBottom: 6 }}>
-              Paste CSV or TSV with a header row (Name, Classification, Mon..Sun). Preview only; hours are entered after a
-              person reviews them.
-            </p>
-            <textarea
-              value={tsText}
-              onChange={(e) => setTsText(e.target.value)}
-              rows={4}
-              style={{ width: '100%', fontFamily: 'monospace' }}
-              placeholder={'Name,Classification,Mon,Tue,Wed,Thu,Fri,Sat,Sun\nJ. Okafor,Electrician,8,8,9,8,8,0,0'}
-            />
-            <div className="row" style={{ marginTop: 6 }}>
-              <button className="btn" onClick={onPreviewTimesheet} disabled={aiBusy || !tsText.trim()}>
-                Preview rows
-              </button>
-            </div>
-            {tsResult ? (
-              tsResult.rows.length ? (
-                <div style={{ overflowX: 'auto', marginTop: 10 }}>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Name</th>
-                        <th>Classification</th>
-                        {DAYS.map((d) => (
-                          <th key={d} className="num">
-                            {d}
-                          </th>
-                        ))}
-                        <th>Confidence</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {tsResult.rows.map((r, i) => (
-                        <tr key={i}>
-                          <td>{r.name}</td>
-                          <td className="help">{r.classification ?? '—'}</td>
-                          {r.hours_by_day.map((h, di) => (
-                            <td key={di} className="num">
-                              {formatHours(h)}
-                            </td>
-                          ))}
-                          <td>
-                            <span className={`chip ${r.confidence < 0.8 ? 'warn' : 'ok'}`}>
-                              {Math.round(r.confidence * 100)}%
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  <p className="help" style={{ marginTop: 6 }}>
-                    Parsed by {tsResult.meta.parsedBy}.{' '}
-                    {tsResult.meta.needsReview ? 'Some rows need review before import.' : 'All rows look clean.'}
-                  </p>
+              <h3 style={{ margin: '8px 0 6px' }}>Add a worker</h3>
+              <div className="row">
+                <div className="field">
+                  <label>Worker name</label>
+                  <input value={awName} onChange={(e) => setAwName(e.target.value)} placeholder="e.g. M. Delgado" />
                 </div>
-              ) : (
-                <p className="help" style={{ marginTop: 8 }}>
-                  {tsResult.note ?? 'No rows parsed. Check the header row and columns.'}
-                </p>
-              )
-            ) : null}
-          </div>
+                <div className="field" style={{ minWidth: 220 }}>
+                  <label>Describe the work (optional)</label>
+                  <input value={awDesc} onChange={(e) => setAwDesc(e.target.value)} placeholder="e.g. framing and formwork" />
+                </div>
+                <div className="field" style={{ alignSelf: 'flex-end' }}>
+                  <button className="btn sm secondary" onClick={onSuggest} disabled={aiBusy || !awDesc.trim()}>
+                    Suggest classification
+                  </button>
+                </div>
+              </div>
+              <div className="row">
+                <div className="field" style={{ minWidth: 240 }}>
+                  <label>Classification</label>
+                  <input value={awClass} onChange={(e) => setAwClass(e.target.value)} placeholder="e.g. Carpenter (Journeyman)" />
+                </div>
+                <div className="field">
+                  <label>SSN last 4 (optional)</label>
+                  <input value={awSsn} onChange={(e) => setAwSsn(e.target.value)} maxLength={4} placeholder="1234" />
+                </div>
+                <div className="field" style={{ alignSelf: 'flex-end' }}>
+                  <button className="btn" onClick={onAddWorker} disabled={aiBusy || !awName.trim() || !awClass.trim()}>
+                    Add to payroll
+                  </button>
+                </div>
+              </div>
+              {suggestNote ? <p className="help">{suggestNote}</p> : null}
+
+              <h3 style={{ margin: '14px 0 6px' }}>Import a timesheet</h3>
+              <p className="help" style={{ marginBottom: 6 }}>
+                Paste CSV or TSV with a header row (Name, Classification, Mon..Sun). Preview, then import; nothing is
+                added until you confirm.
+              </p>
+              <textarea
+                value={tsText}
+                onChange={(e) => setTsText(e.target.value)}
+                rows={4}
+                style={{ width: '100%', fontFamily: 'monospace' }}
+                placeholder={'Name,Classification,Mon,Tue,Wed,Thu,Fri,Sat,Sun\nJ. Okafor,Electrician,8,8,9,8,8,0,0'}
+              />
+              <div className="row" style={{ marginTop: 6 }}>
+                <button className="btn" onClick={onPreviewTimesheet} disabled={aiBusy || !tsText.trim()}>
+                  Preview rows
+                </button>
+                {tsResult && tsResult.rows.length > 0 ? (
+                  <button className="btn primary" onClick={onImport} disabled={aiBusy}>
+                    Import {tsResult.rows.length} to payroll
+                  </button>
+                ) : null}
+              </div>
+              {tsResult ? (
+                tsResult.rows.length ? (
+                  <div style={{ overflowX: 'auto', marginTop: 10 }}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Name</th>
+                          <th>Classification</th>
+                          {DAYS.map((d) => (
+                            <th key={d} className="num">
+                              {d}
+                            </th>
+                          ))}
+                          <th>Confidence</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {tsResult.rows.map((r, i) => (
+                          <tr key={i}>
+                            <td>{r.name}</td>
+                            <td className="help">{r.classification ?? '—'}</td>
+                            {r.hours_by_day.map((h, di) => (
+                              <td key={di} className="num">
+                                {formatHours(h)}
+                              </td>
+                            ))}
+                            <td>
+                              <span className={`chip ${r.confidence < 0.8 ? 'warn' : 'ok'}`}>
+                                {Math.round(r.confidence * 100)}%
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <p className="help" style={{ marginTop: 6 }}>
+                      Parsed by {tsResult.meta.parsedBy}.{' '}
+                      {tsResult.meta.needsReview ? 'Some rows need review before import.' : 'All rows look clean.'}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="help" style={{ marginTop: 8 }}>
+                    {tsResult.note ?? 'No rows parsed. Check the header row and columns.'}
+                  </p>
+                )
+              ) : null}
+            </div>
+          ) : null}
 
           {computed ? <Cpr computed={computed} certified={certified} /> : null}
 

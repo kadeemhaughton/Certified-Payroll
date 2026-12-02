@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { auditClockStatus, type AuditClockLevel } from '@/lib/compliance/audit-clock';
+import { formatUSD } from '@/lib/money';
 import type { AuditRequestRow, ProjectRef } from '@/lib/db/queries';
 
 interface ClientOption {
@@ -46,6 +47,11 @@ export function ComplianceWorkspace({
     missing: string[];
     aiRunId: string | null;
   } | null>(null);
+
+  const [fringe, setFringe] = useState({ cost: '', hours: '', required: '' });
+  const [fringeOut, setFringeOut] = useState<{ creditCents: number; shortfallCents: number } | null>(null);
+  const [penalty, setPenalty] = useState({ workers: '', days: '' });
+  const [penaltyOut, setPenaltyOut] = useState<{ dollars: number } | null>(null);
 
   const isApprover = role === 'onshore_approver' || role === 'admin';
   const clientProjects = useMemo(() => projects.filter((p) => p.firmClientId === clientId), [projects, clientId]);
@@ -173,6 +179,40 @@ export function ComplianceWorkspace({
       setBanner({ kind: 'ok', text: 'Response attached and recorded in the audit log.' });
       setDraft(null);
       await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onFringe() {
+    setBusy(true);
+    try {
+      const res = await fetch('/api/tools/fringe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          annualCost: parseFloat(fringe.cost) || 0,
+          annualHours: parseFloat(fringe.hours) || 0,
+          required: parseFloat(fringe.required) || 0,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) setFringeOut(data);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onPenalty() {
+    setBusy(true);
+    try {
+      const res = await fetch('/api/tools/penalty', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workers: parseInt(penalty.workers) || 0, days: parseInt(penalty.days) || 0 }),
+      });
+      const data = await res.json();
+      if (res.ok) setPenaltyOut(data);
     } finally {
       setBusy(false);
     }
@@ -329,6 +369,66 @@ export function ComplianceWorkspace({
             Log request
           </button>
         </form>
+      </div>
+
+      <div className="panel">
+        <h2>Calculators</h2>
+        <h3 style={{ margin: '8px 0 6px' }}>Fringe credit (AB 889 annualized)</h3>
+        <div className="row">
+          <div className="field">
+            <label>Annual benefit cost ($)</label>
+            <input value={fringe.cost} onChange={(e) => setFringe({ ...fringe, cost: e.target.value })} placeholder="12000" />
+          </div>
+          <div className="field">
+            <label>Annual hours</label>
+            <input value={fringe.hours} onChange={(e) => setFringe({ ...fringe, hours: e.target.value })} placeholder="2000" />
+          </div>
+          <div className="field">
+            <label>Required fringe ($/hr)</label>
+            <input value={fringe.required} onChange={(e) => setFringe({ ...fringe, required: e.target.value })} placeholder="28.00" />
+          </div>
+          <div className="field" style={{ alignSelf: 'flex-end' }}>
+            <button className="btn" onClick={onFringe} disabled={busy}>
+              Compute
+            </button>
+          </div>
+        </div>
+        {fringeOut ? (
+          <p className="help">
+            Hourly credit <b>{formatUSD(fringeOut.creditCents)}</b>.{' '}
+            {fringeOut.shortfallCents > 0 ? (
+              <>
+                Cash in lieu owed <b style={{ color: 'var(--warn)' }}>{formatUSD(fringeOut.shortfallCents)}/hr</b> (
+                {formatUSD(fringeOut.shortfallCents * 40)} on a 40-hour week).
+              </>
+            ) : (
+              <>Fully covered by the benefit plan.</>
+            )}
+          </p>
+        ) : null}
+
+        <h3 style={{ margin: '14px 0 6px' }}>Late-record penalty exposure</h3>
+        <div className="row">
+          <div className="field">
+            <label>Workers</label>
+            <input value={penalty.workers} onChange={(e) => setPenalty({ ...penalty, workers: e.target.value })} placeholder="5" />
+          </div>
+          <div className="field">
+            <label>Days late</label>
+            <input value={penalty.days} onChange={(e) => setPenalty({ ...penalty, days: e.target.value })} placeholder="3" />
+          </div>
+          <div className="field" style={{ alignSelf: 'flex-end' }}>
+            <button className="btn" onClick={onPenalty} disabled={busy}>
+              Compute
+            </button>
+          </div>
+        </div>
+        {penaltyOut ? (
+          <p className="help">
+            Late-records exposure <b style={{ color: 'var(--crit)' }}>${penaltyOut.dollars.toLocaleString()}</b> ($100
+            per worker per calendar day). Underpayments add further back wages and interest.
+          </p>
+        ) : null}
       </div>
     </>
   );
