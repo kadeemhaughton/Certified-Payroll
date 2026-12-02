@@ -1,6 +1,13 @@
 import { redirect } from 'next/navigation';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
-import { getSessionUser, listAssignedClients, listProjects, listPayrolls } from '@/lib/db/queries';
+import {
+  getSessionUser,
+  listAssignedClients,
+  listProjects,
+  listPayrolls,
+  buildPayrollWorkspaceData,
+  type PayrollWorkspaceData,
+} from '@/lib/db/queries';
 import { PayrollWorkspace, type ClientNode } from './PayrollWorkspace';
 
 export const dynamic = 'force-dynamic';
@@ -31,6 +38,14 @@ export default async function PayrollPage() {
     clientNodes.push({ id: c.id, name: c.name, pwcr: c.pwcr_number, projects: projectNodes });
   }
 
+  // Render the first payroll's full data on the server so the workspace shows it
+  // immediately, without an initial client fetch that could fail if the browser
+  // does not carry the session on XHR requests.
+  const initialPayrollId = clientNodes[0]?.projects[0]?.payrolls[0]?.id ?? null;
+  const initialView: PayrollWorkspaceData | null = initialPayrollId
+    ? await buildPayrollWorkspaceData(supabase, initialPayrollId, session)
+    : null;
+
   return (
     <>
       <h1>Certified payroll</h1>
@@ -38,7 +53,7 @@ export default async function PayrollPage() {
         Enter hours, validate against the California daily overtime and fringe rules, certify, and
         file. The engine is the single source of truth; every export derives from it.
       </p>
-      <PayrollWorkspace clients={clientNodes} role={session.role} />
+      <PayrollWorkspace clients={clientNodes} role={session.role} initialView={initialView} />
     </>
   );
 }

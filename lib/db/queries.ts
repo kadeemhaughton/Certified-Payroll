@@ -139,6 +139,90 @@ export async function loadPayrollContext(
   return { payroll, project, client, firmClientId: client.id, inputs, lineIds, exportContext };
 }
 
+export interface PayrollLineView {
+  id: string;
+  workerName: string;
+  classification: string;
+  days: number[];
+  ssnLast4: string;
+  apprentice: boolean;
+  baseRate: number;
+  fringeRate: number;
+}
+
+export interface PayrollWorkspaceData {
+  payroll: {
+    id: string;
+    payrollNumber: number;
+    weekEnding: string;
+    status: string;
+    reviewState: string | null;
+    submittedAt: string | null;
+    reviewNote: string | null;
+    certifiedAt: string | null;
+  };
+  context: ExportContext;
+  lines: PayrollLineView[];
+  role: UserRole | null;
+  canSubmit: boolean;
+  canRequestChanges: boolean;
+  canCertify: boolean;
+  certifiedSnapshot: PayrollComputed | null;
+}
+
+// Everything the payroll workspace needs for one payroll, assembled once so the
+// server component (initial render) and the GET /api/payroll/[id] route (payroll
+// switches) return exactly the same shape. Rendering the first payroll from the
+// server means the page shows its data immediately, without a client fetch that
+// could fail if the browser session is not carried on XHR requests.
+export async function buildPayrollWorkspaceData(
+  supabase: DbClient,
+  payrollId: string,
+  session: SessionUser,
+): Promise<PayrollWorkspaceData | null> {
+  const ctx = await loadPayrollContext(supabase, payrollId);
+  if (!ctx) return null;
+
+  const lines: PayrollLineView[] = ctx.inputs.map((inp, i) => ({
+    id: ctx.lineIds[i],
+    workerName: inp.workerName,
+    classification: inp.classification,
+    days: inp.days,
+    ssnLast4: inp.ssnLast4 ?? 'XXXX',
+    apprentice: inp.apprentice ?? false,
+    baseRate: inp.base,
+    fringeRate: inp.fringe,
+  }));
+
+  const isApprover = session.role === 'onshore_approver' || session.role === 'admin';
+  const isPreparer = session.role === 'offshore_preparer' || session.role === 'admin';
+  const reviewState = ctx.payroll.review_state;
+  const isDraft = ctx.payroll.status === 'draft';
+  const canSubmit = isPreparer && isDraft && (reviewState === 'preparing' || reviewState === 'changes_requested');
+  const canRequestChanges = isApprover && isDraft && reviewState === 'submitted';
+  const canCertify = isApprover && isDraft && reviewState === 'submitted';
+
+  return {
+    payroll: {
+      id: ctx.payroll.id,
+      payrollNumber: ctx.payroll.payroll_number,
+      weekEnding: ctx.payroll.week_ending,
+      status: ctx.payroll.status,
+      reviewState,
+      submittedAt: ctx.payroll.submitted_at,
+      reviewNote: ctx.payroll.review_note,
+      certifiedAt: ctx.payroll.certified_at,
+    },
+    context: ctx.exportContext,
+    lines,
+    role: session.role,
+    canSubmit,
+    canRequestChanges,
+    canCertify,
+    certifiedSnapshot: ctx.payroll.computed_json ? resolveComputed(ctx).computed : null,
+  };
+}
+
 export interface AuditRequestRow {
   id: string;
   firmClientId: string;

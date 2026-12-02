@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatUSD, formatHours } from '@/lib/money';
 import type { PayrollComputed, ValidationFlag } from '@/lib/engine';
+import type { PayrollWorkspaceData } from '@/lib/db/queries';
 
 export interface PayrollNode {
   id: string;
@@ -47,17 +48,30 @@ function statusRank(status: string): number {
   return i < 0 ? 0 : i;
 }
 
-export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; role: string | null }) {
+export function PayrollWorkspace({
+  clients,
+  role,
+  initialView,
+}: {
+  clients: ClientNode[];
+  role: string | null;
+  initialView: PayrollWorkspaceData | null;
+}) {
   const [clientId, setClientId] = useState<string>(clients[0]?.id ?? '');
   const client = useMemo(() => clients.find((c) => c.id === clientId), [clients, clientId]);
   const [projectId, setProjectId] = useState<string>(clients[0]?.projects[0]?.id ?? '');
   const project = useMemo(() => client?.projects.find((p) => p.id === projectId), [client, projectId]);
-  const [payrollId, setPayrollId] = useState<string>(clients[0]?.projects[0]?.payrolls[0]?.id ?? '');
+  const initialPayrollId = clients[0]?.projects[0]?.payrolls[0]?.id ?? '';
+  const [payrollId, setPayrollId] = useState<string>(initialPayrollId);
+  // When the server already rendered the first payroll's data, seed state from it
+  // and skip the initial client fetch (which would otherwise fail if the browser
+  // does not carry the session on XHR requests).
+  const hydrated = initialView && initialView.payroll.id === initialPayrollId ? initialView : null;
 
-  const [lines, setLines] = useState<EditableLine[]>([]);
-  const [status, setStatus] = useState<string>('draft');
-  const [canCertify, setCanCertify] = useState(false);
-  const [computed, setComputed] = useState<PayrollComputed | null>(null);
+  const [lines, setLines] = useState<EditableLine[]>(hydrated ? hydrated.lines : []);
+  const [status, setStatus] = useState<string>(hydrated ? hydrated.payroll.status : 'draft');
+  const [canCertify, setCanCertify] = useState(hydrated ? hydrated.canCertify : false);
+  const [computed, setComputed] = useState<PayrollComputed | null>(hydrated ? hydrated.certifiedSnapshot : null);
   const [flags, setFlags] = useState<ValidationFlag[]>([]);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<{ kind: string; text: string } | null>(null);
@@ -79,10 +93,10 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
     note?: string;
   } | null>(null);
 
-  const [reviewState, setReviewState] = useState<string>('preparing');
-  const [reviewNote, setReviewNote] = useState<string | null>(null);
-  const [canSubmit, setCanSubmit] = useState(false);
-  const [canRequestChanges, setCanRequestChanges] = useState(false);
+  const [reviewState, setReviewState] = useState<string>(hydrated ? (hydrated.payroll.reviewState ?? 'preparing') : 'preparing');
+  const [reviewNote, setReviewNote] = useState<string | null>(hydrated ? hydrated.payroll.reviewNote : null);
+  const [canSubmit, setCanSubmit] = useState(hydrated ? hydrated.canSubmit : false);
+  const [canRequestChanges, setCanRequestChanges] = useState(hydrated ? hydrated.canRequestChanges : false);
 
   const certified = status !== 'draft';
   // Only a draft that is genuinely awaiting approval is "submitted"; a certified
@@ -110,7 +124,13 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
       const res = await fetch(`/api/payroll/${id}`);
       const data = await res.json();
       if (!res.ok) {
-        setBanner({ kind: 'crit', text: data.error ?? 'Failed to load payroll' });
+        setBanner({
+          kind: 'crit',
+          text:
+            res.status === 401
+              ? 'Your session expired. Reload the page or sign in again.'
+              : (data.error ?? 'Failed to load payroll'),
+        });
         setLines([]);
         return;
       }
@@ -127,8 +147,16 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
     }
   }, []);
 
+  // The initial payroll is hydrated from the server render, so skip its first
+  // client fetch; every subsequent payroll switch loads over the API as usual.
+  const skipFirstLoadRef = useRef<string | null>(hydrated ? initialPayrollId : null);
   useEffect(() => {
-    if (payrollId) loadPayroll(payrollId);
+    if (!payrollId) return;
+    if (skipFirstLoadRef.current === payrollId) {
+      skipFirstLoadRef.current = null;
+      return;
+    }
+    loadPayroll(payrollId);
   }, [payrollId, loadPayroll]);
 
   function onClientChange(id: string) {

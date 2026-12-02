@@ -5,6 +5,7 @@ import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import type { Database } from '@/lib/db/database.types';
+import { authCookieOptions } from './cookie-options';
 
 type CookieToSet = { name: string; value: string; options: CookieOptions };
 
@@ -14,6 +15,7 @@ export async function createSupabaseServerClient(): Promise<SupabaseClient<Datab
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      cookieOptions: authCookieOptions,
       cookies: {
         getAll() {
           return cookieStore.getAll();
