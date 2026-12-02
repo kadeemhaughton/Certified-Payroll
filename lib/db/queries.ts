@@ -139,6 +139,55 @@ export async function loadPayrollContext(
   return { payroll, project, client, firmClientId: client.id, inputs, lineIds, exportContext };
 }
 
+export interface AuditRequestRow {
+  id: string;
+  firmClientId: string;
+  firmClientName: string | null;
+  projectId: string | null;
+  projectName: string | null;
+  fromParty: string | null;
+  requestText: string | null;
+  receivedOn: string | null;
+  dueOn: string | null;
+  status: 'open' | 'closed';
+  responsePath: string | null;
+}
+
+export async function listAuditRequests(supabase: DbClient): Promise<AuditRequestRow[]> {
+  const { data } = await supabase.from('audit_requests').select('*').order('due_on', { ascending: true });
+  const rows = data ?? [];
+  const clientIds = [...new Set(rows.map((r) => r.firm_client_id))];
+  const projectIds = [...new Set(rows.map((r) => r.project_id).filter((x): x is string => Boolean(x)))];
+  const { data: clients } = await supabase.from('firm_clients').select('id, name').in('id', clientIds);
+  const { data: projects } = await supabase.from('projects').select('id, name').in('id', projectIds);
+  const clientName = new Map((clients ?? []).map((c) => [c.id, c.name]));
+  const projectName = new Map((projects ?? []).map((p) => [p.id, p.name]));
+  return rows.map((r) => ({
+    id: r.id,
+    firmClientId: r.firm_client_id,
+    firmClientName: clientName.get(r.firm_client_id) ?? null,
+    projectId: r.project_id,
+    projectName: r.project_id ? (projectName.get(r.project_id) ?? null) : null,
+    fromParty: r.from_party,
+    requestText: r.request_text,
+    receivedOn: r.received_on,
+    dueOn: r.due_on,
+    status: r.status,
+    responsePath: r.response_path,
+  }));
+}
+
+export interface ProjectRef {
+  id: string;
+  name: string;
+  firmClientId: string;
+}
+
+export async function listAllProjects(supabase: DbClient): Promise<ProjectRef[]> {
+  const { data } = await supabase.from('projects').select('id, name, firm_client_id').order('name');
+  return (data ?? []).map((p) => ({ id: p.id, name: p.name, firmClientId: p.firm_client_id }));
+}
+
 // Certified payrolls use the frozen snapshot; drafts compute live. This is what
 // keeps a filed report immune to a later rate change.
 export function resolveComputed(ctx: PayrollContext): {
