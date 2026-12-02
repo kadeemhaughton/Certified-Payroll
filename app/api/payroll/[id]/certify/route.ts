@@ -28,7 +28,10 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     p_computed: computed as unknown as Json,
   });
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 403 });
+    // The submit-before-certify precondition is a workflow state error, not an
+    // authorization failure.
+    const status = /submitted for review/i.test(error.message) ? 409 : 403;
+    return NextResponse.json({ error: error.message }, { status });
   }
   return NextResponse.json({ payroll: data, computed });
 }

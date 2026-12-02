@@ -63,7 +63,13 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
   const [banner, setBanner] = useState<{ kind: string; text: string } | null>(null);
   const [je, setJe] = useState<{ balanced: boolean; totals: { debitCents: number; creditCents: number }; lines: unknown } | null>(null);
 
+  const [reviewState, setReviewState] = useState<string>('preparing');
+  const [reviewNote, setReviewNote] = useState<string | null>(null);
+  const [canSubmit, setCanSubmit] = useState(false);
+  const [canRequestChanges, setCanRequestChanges] = useState(false);
+
   const certified = status !== 'draft';
+  const submitted = reviewState === 'submitted';
 
   const loadPayroll = useCallback(async (id: string) => {
     setBusy(true);
@@ -81,7 +87,11 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
       }
       setLines(data.lines);
       setStatus(data.payroll.status);
+      setReviewState(data.payroll.reviewState ?? 'preparing');
+      setReviewNote(data.payroll.reviewNote ?? null);
       setCanCertify(data.canCertify);
+      setCanSubmit(data.canSubmit);
+      setCanRequestChanges(data.canRequestChanges);
       if (data.certifiedSnapshot) setComputed(data.certifiedSnapshot as PayrollComputed);
     } finally {
       setBusy(false);
@@ -122,7 +132,9 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
       const res = await fetch(`/api/payroll/${payrollId}/validate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lines: lines.map((l) => ({ id: l.id, days: l.days })) }),
+        body: JSON.stringify(
+          certified || submitted ? {} : { lines: lines.map((l) => ({ id: l.id, days: l.days })) },
+        ),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -159,6 +171,47 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
       setStatus('certified');
       setCanCertify(false);
       setBanner({ kind: 'ok', text: 'Certified. The figures are now locked and recorded in the audit log.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onSubmit() {
+    if (!payrollId) return;
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/payroll/${payrollId}/submit`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ kind: 'crit', text: data.error ?? 'Submit failed' });
+        return;
+      }
+      setBanner({ kind: 'ok', text: 'Submitted for approver review.' });
+      await loadPayroll(payrollId);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onRequestChanges() {
+    if (!payrollId) return;
+    const note = window.prompt('What changes are needed? (sent to the preparer)') ?? '';
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/payroll/${payrollId}/request-changes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ kind: 'crit', text: data.error ?? 'Request changes failed' });
+        return;
+      }
+      setBanner({ kind: 'warn', text: 'Sent back to the preparer.' });
+      await loadPayroll(payrollId);
     } finally {
       setBusy(false);
     }
@@ -293,6 +346,12 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
               })}
             </div>
 
+            {reviewState === 'changes_requested' && reviewNote ? (
+              <div className="banner warn">Changes requested by the approver: {reviewNote}</div>
+            ) : null}
+            {submitted ? (
+              <div className="banner info">Submitted for approver review. Hours are locked until the approver acts.</div>
+            ) : null}
             {banner ? <div className={`banner ${banner.kind}`}>{banner.text}</div> : null}
 
             <h2>Hours</h2>
@@ -325,7 +384,7 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
                             max={16}
                             step={0.5}
                             value={h}
-                            disabled={certified || busy}
+                            disabled={certified || submitted || busy}
                             onChange={(e) => setDay(i, d, e.target.value)}
                             aria-label={`${l.workerName} ${DAYS[d]}`}
                           />
@@ -345,17 +404,26 @@ export function PayrollWorkspace({ clients, role }: { clients: ClientNode[]; rol
             </div>
             <div className="row" style={{ marginTop: 14 }}>
               <button className="btn primary" onClick={onValidate} disabled={busy || certified || lines.length === 0}>
-                {certified ? 'Certified (locked)' : 'Save and validate'}
+                {certified ? 'Certified (locked)' : submitted ? 'Validate' : 'Save and validate'}
               </button>
+              {canSubmit ? (
+                <button className="btn" onClick={onSubmit} disabled={busy}>
+                  Submit for approval
+                </button>
+              ) : null}
+              {canRequestChanges ? (
+                <button className="btn" onClick={onRequestChanges} disabled={busy}>
+                  Request changes
+                </button>
+              ) : null}
               {canCertify ? (
                 <button className="btn" onClick={onCertify} disabled={busy || !computed}>
                   Certify payroll
                 </button>
-              ) : !certified ? (
+              ) : null}
+              {!certified && !canSubmit && !canRequestChanges && !canCertify ? (
                 <span className="help">
-                  {role === 'onshore_approver' || role === 'admin'
-                    ? 'Validate before certifying.'
-                    : 'Certification is restricted to the onshore approver.'}
+                  {submitted ? 'Submitted and waiting for an approver.' : 'Validate, then submit for approval.'}
                 </span>
               ) : null}
             </div>
