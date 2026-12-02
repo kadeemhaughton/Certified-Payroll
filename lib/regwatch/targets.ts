@@ -22,6 +22,7 @@ export interface WatchTarget {
   craft: string;
   classification: string;
   cycleId: string;
+  effectiveOn: string;
   indexUrl: string;
   nearBoundary: boolean;
 }
@@ -41,6 +42,7 @@ export function buildWatchTargets(projects: WatchProject[], lines: WatchLine[]):
       craft: line.craft,
       classification: line.classification,
       cycleId: cycle.cycleId,
+      effectiveOn: cycle.effectiveOn,
       indexUrl: cycle.indexUrl,
       nearBoundary: cycle.nearBoundary,
     });

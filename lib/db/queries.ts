@@ -177,6 +177,47 @@ export async function listAuditRequests(supabase: DbClient): Promise<AuditReques
   }));
 }
 
+export interface WatchFlagRow {
+  id: string;
+  status: string;
+  provider: string | null;
+  county: string | null;
+  craft: string | null;
+  classification: string | null;
+  cycleId: string | null;
+  proposedBaseRateCents: number | null;
+  proposedFringeRateCents: number | null;
+  proposedEffectiveOn: string | null;
+  sourceUrl: string | null;
+  diff: unknown;
+  rejectReason: string | null;
+  createdAt: string;
+}
+
+export async function listWatchFlags(supabase: DbClient): Promise<WatchFlagRow[]> {
+  const { data } = await supabase
+    .from('regulatory_watch_flags')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(200);
+  return (data ?? []).map((f) => ({
+    id: f.id,
+    status: f.status,
+    provider: f.provider,
+    county: f.county,
+    craft: f.craft,
+    classification: f.classification,
+    cycleId: f.cycle_id,
+    proposedBaseRateCents: f.proposed_base_rate_cents,
+    proposedFringeRateCents: f.proposed_fringe_rate_cents,
+    proposedEffectiveOn: f.proposed_effective_on,
+    sourceUrl: f.source_url,
+    diff: f.diff_json,
+    rejectReason: f.reject_reason,
+    createdAt: f.created_at,
+  }));
+}
+
 export interface ProjectRef {
   id: string;
   name: string;

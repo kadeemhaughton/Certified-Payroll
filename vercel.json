@@ -1,0 +1,5 @@
+{
+  "crons": [
+    { "path": "/api/jobs/regulatory-watch", "schedule": "17 11 * * *" }
+  ]
+}
